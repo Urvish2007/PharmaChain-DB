@@ -10,7 +10,7 @@ import java.math.BigDecimal;
  * decrements Warehouse.stock and rejects the insert if quantityIssued exceeds what's on hand.
  */
 public record DispenseMaterialRequest(
-        @NotNull Long batchNo,
+        Long batchNo, // taken from the URL (/batches/{batchNo}/dispense); any value in the body is ignored
         @NotNull Long itemId,
         @NotNull @Positive BigDecimal quantityIssued
 ) {

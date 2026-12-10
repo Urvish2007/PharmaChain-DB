@@ -37,12 +37,69 @@ jobs:
           path: target/surefire-reports/
           retention-days: 7
 
+  # Loads every db/*.sql script into a fresh Postgres with ON_ERROR_STOP (one error fails the job),
+  # then runs the self-checking business-rule test and the rule-violation demo.
+  database-scripts:
+    name: DB scripts load with zero errors
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: pharmachain
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/pharmachain
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Load all scripts in order
+        run: bash db/setup.sh
+
+      - name: Verify business rules (13 assertions)
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/demo/verify_business_rules.sql
+
+      - name: Rule-violation demo (every statement must be blocked)
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/demo/rule_violations_demo.sql 2>&1 | tee demo.log
+          if grep -q "NOT BLOCKED" demo.log; then echo "A business rule did not block its demo statement"; exit 1; fi
+
+  frontend:
+    name: Frontend lint & build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
   # Builds the runtime image from the Dockerfile and pushes it to GHCR. Only runs after tests
   # pass, and only for pushes to main (not PRs, and not just because build-and-test ran) -
   # matches the "build -> test -> image push -> deploy" order from the project plan.
   build-and-push-image:
     name: Build & push image
-    needs: build-and-test
+    needs: [build-and-test, database-scripts, frontend]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -89,8 +146,16 @@ jobs:
   deploy:
     name: Deploy (optional)
     needs: build-and-push-image
-    if: ${{ needs.build-and-push-image.result == 'success' && secrets.RENDER_DEPLOY_HOOK_URL != '' }}
     runs-on: ubuntu-latest
+    # The `secrets` context is NOT allowed in a job-level `if:` (GitHub rejects the whole
+    # workflow file). So the secret goes into an env var and the STEP checks it instead.
+    env:
+      RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
     steps:
       - name: Trigger Render deploy
-        run: curl -fsS -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
+        if: ${{ env.RENDER_DEPLOY_HOOK_URL != '' }}
+        run: curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
+
+      - name: Skip (no deploy hook configured)
+        if: ${{ env.RENDER_DEPLOY_HOOK_URL == '' }}
+        run: echo "RENDER_DEPLOY_HOOK_URL secret not set - skipping deploy."

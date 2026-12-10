@@ -17,9 +17,9 @@ INSERT INTO Facility_Master (Facility_ID, Facility_Name, Location, Facility_Type
 -- 2. Create Stock_Transfer
 CREATE TABLE Stock_Transfer (
     Transfer_ID       VARCHAR(20) PRIMARY KEY,
-    From_Facility_ID  VARCHAR(20) NOT NULL REFERENCES Facility_Master(Facility_ID) ON DELETE CASCADE ON UPDATE CASCADE,
-    To_Facility_ID    VARCHAR(20) NOT NULL REFERENCES Facility_Master(Facility_ID) ON DELETE CASCADE ON UPDATE CASCADE,
-    Material_ID       VARCHAR(20) NOT NULL REFERENCES Material_Master(Material_ID) ON DELETE CASCADE ON UPDATE CASCADE,
+    From_Facility_ID  VARCHAR(20) NOT NULL REFERENCES Facility_Master(Facility_ID) ON DELETE RESTRICT ON UPDATE CASCADE,
+    To_Facility_ID    VARCHAR(20) NOT NULL REFERENCES Facility_Master(Facility_ID) ON DELETE RESTRICT ON UPDATE CASCADE,
+    Material_ID       VARCHAR(20) NOT NULL REFERENCES Material_Master(Material_ID) ON DELETE RESTRICT ON UPDATE CASCADE,
     Quantity          NUMERIC(10) NOT NULL CHECK (Quantity > 0),
     Status            VARCHAR(20) NOT NULL CHECK (Status IN ('PENDING', 'IN_TRANSIT', 'RECEIVED')),
     Transfer_Date     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -28,7 +28,7 @@ CREATE TABLE Stock_Transfer (
 
 -- 3. Update Warehouse
 -- Add column as nullable first
-ALTER TABLE Warehouse ADD COLUMN Facility_ID VARCHAR(20) REFERENCES Facility_Master(Facility_ID) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE Warehouse ADD COLUMN Facility_ID VARCHAR(20) REFERENCES Facility_Master(Facility_ID) ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- Set default to Primary Plant for existing data
 UPDATE Warehouse SET Facility_ID = 'FAC001' WHERE Facility_ID IS NULL;
@@ -41,7 +41,7 @@ ALTER TABLE Warehouse DROP CONSTRAINT uq_warehouse_mat_inv;
 ALTER TABLE Warehouse ADD CONSTRAINT uq_warehouse_mat_inv_fac UNIQUE (Material_ID, Invoice_No, Facility_ID);
 
 -- 4. Update Batch
-ALTER TABLE Batch ADD COLUMN Facility_ID VARCHAR(20) REFERENCES Facility_Master(Facility_ID) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE Batch ADD COLUMN Facility_ID VARCHAR(20) REFERENCES Facility_Master(Facility_ID) ON DELETE RESTRICT ON UPDATE CASCADE;
 UPDATE Batch SET Facility_ID = 'FAC001' WHERE Facility_ID IS NULL;
 ALTER TABLE Batch ALTER COLUMN Facility_ID SET NOT NULL;
 

@@ -8,6 +8,29 @@ import { motion } from 'framer-motion';
 import { useAuth } from '../contexts/AuthContext';
 import BatchFormModal, { BatchFormData } from '../components/ui/BatchFormModal';
 import ESignatureModal, { SignatureConfig } from '../components/ui/ESignatureModal';
+import { apiErrorMessage } from '../utils/apiError';
+
+
+/**
+ * Batch.UT_Q_A lifecycle: UT (under test) -> QA (QC passed, awaiting QA release)
+ * -> A (released for sale). R = rejected / recalled, QU = quarantined.
+ */
+function batchStatus(code: string): { label: string; className: string } {
+  switch (code) {
+    case 'A':
+      return { label: 'Released', className: 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' };
+    case 'QA':
+      return { label: 'QC Passed - Awaiting Release', className: 'bg-sky-500/10 text-sky-400 border border-sky-500/20' };
+    case 'UT':
+      return { label: 'Under Test', className: 'bg-amber-500/10 text-amber-400 border border-amber-500/20' };
+    case 'R':
+      return { label: 'Rejected / Recalled', className: 'bg-red-500/10 text-red-400 border border-red-500/20' };
+    case 'QU':
+      return { label: 'Quarantined', className: 'bg-red-500/10 text-red-400 border border-red-500/20' };
+    default:
+      return { label: code, className: 'bg-white/10 text-white/60' };
+  }
+}
 
 interface Batch {
   batchNo: number;
@@ -43,7 +66,7 @@ const BatchesManagement: React.FC = () => {
       const response = await api.get<Batch[]>('/batches');
       setData(response.data);
       setError('');
-    } catch (err: any) {
+    } catch {
       setError('Failed to fetch batches data. Please ensure the backend is running.');
     } finally {
       setLoading(false);
@@ -88,8 +111,8 @@ const BatchesManagement: React.FC = () => {
       try {
         await api.post(`/batches/${sigConfig.entityId}/qa-release`);
         fetchData();
-      } catch (err: any) {
-        alert(err.response?.data?.message || 'Failed to release batch.');
+      } catch (err) {
+        alert(apiErrorMessage(err, 'Failed to release batch.'));
       }
     }
   };
@@ -99,8 +122,8 @@ const BatchesManagement: React.FC = () => {
       try {
         await api.delete(`/batches/${batchNo}`);
         fetchData();
-      } catch (err: any) {
-        alert(err.response?.data?.message || 'Failed to delete batch.');
+      } catch (err) {
+        alert(apiErrorMessage(err, 'Failed to delete batch.'));
       }
     }
   };
@@ -113,8 +136,8 @@ const BatchesManagement: React.FC = () => {
         await api.put(`/batches/${formData.batchNo}`, formData);
       }
       fetchData();
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to save batch.');
+    } catch (err) {
+      alert(apiErrorMessage(err, 'Failed to save batch.'));
       throw err;
     }
   };
@@ -217,19 +240,14 @@ const BatchesManagement: React.FC = () => {
                           <span className="text-sm text-white/35 font-mono tabular-nums">{item.expDate}</span>
                         </td>
                         <td>
-                          <span className={`text-xs font-semibold px-2 py-1 rounded-full ${
-                            item.utQA === 'A' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' :
-                            item.utQA === 'UT' ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' :
-                            item.utQA === 'Q' ? 'bg-red-500/10 text-red-400 border border-red-500/20' :
-                            'bg-white/10 text-white/60'
-                          }`}>
-                            {item.utQA === 'A' ? 'Approved' : item.utQA === 'UT' ? 'Under Test' : item.utQA === 'Q' ? 'Quarantined' : item.utQA}
+                          <span className={`text-xs font-semibold px-2 py-1 rounded-full ${batchStatus(item.utQA).className}`}>
+                            {batchStatus(item.utQA).label}
                           </span>
                         </td>
                         {(canEdit || canDelete || canRelease) && (
                           <td className="text-right">
                             <div className="flex items-center justify-end gap-1">
-                              {canRelease && item.utQA === 'UT' && (
+                              {canRelease && item.utQA === 'QA' && (
                                 <button 
                                   onClick={() => handleQAReleaseClick(item.batchNo)}
                                   title="Approve QA Release (Requires E-Signature)"

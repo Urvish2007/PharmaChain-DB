@@ -1101,7 +1101,7 @@ INSERT INTO Batch (Batch_No, Batch_Size, Mfg_Date, Exp_Date, Product_ID, Stock_Q
 (6230, 20000, '2025-06-05', '2026-12-04', 'PRD020', 18962, 'UT', 94.81),
 (6231, 100000, '2025-10-22', '2028-10-01', 'PRD021', 96060, 'UT', 96.06),
 (6232, 50000, '2025-09-20', '2026-06-19', 'PRD022', 47115, 'UT', 94.23),
-(6233, 20000, '2023-07-04', '2023-12-31', 'PRD023', 18984, 'QA', 94.92),
+(6233, 20000, '2023-07-04', '2024-07-04', 'PRD023', 18984, 'QA', 94.92),
 (6234, 75000, '2024-04-13', '2025-09-06', 'PRD024', 67739, 'UT', 90.32),
 (6235, 5000, '2025-12-05', '2026-09-24', 'PRD025', 4485, 'QA', 89.7),
 (6236, 10000, '2026-02-15', '2028-04-12', 'PRD026', 9230, 'QA', 92.3),
@@ -1361,7 +1361,7 @@ INSERT INTO Batch (Batch_No, Batch_Size, Mfg_Date, Exp_Date, Product_ID, Stock_Q
 (6490, 60000, '2025-10-08', '2029-02-15', 'PRD070', 55872, 'QA', 93.12),
 (6491, 80000, '2026-06-06', '2028-05-22', 'PRD001', 77288, 'QA', 96.61),
 (6492, 30000, '2024-06-11', '2026-03-05', 'PRD002', 28062, 'QA', 93.54),
-(6493, 30000, '2026-02-15', '2026-08-14', 'PRD003', 27822, 'UT', 92.74),
+(6493, 30000, '2026-02-15', '2027-02-15', 'PRD003', 27822, 'UT', 92.74),
 (6494, 30000, '2022-02-02', '2023-12-02', 'PRD004', 27390, 'QA', 91.3),
 (6495, 5000, '2025-10-01', '2026-11-21', 'PRD005', 4840, 'UT', 96.81),
 (6496, 60000, '2021-10-25', '2023-07-14', 'PRD006', 55380, 'QA', 92.3),
@@ -1852,7 +1852,7 @@ INSERT INTO Batch (Batch_No, Batch_Size, Mfg_Date, Exp_Date, Product_ID, Stock_Q
 (6981, 75000, '2023-04-21', '2024-08-09', 'PRD001', 73350, 'UT', 97.8),
 (6982, 60000, '2023-03-28', '2024-07-30', 'PRD002', 53856, 'QA', 89.76),
 (6983, 50000, '2023-09-08', '2024-04-24', 'PRD003', 44160, 'QA', 88.32),
-(6984, 25000, '2026-05-09', '2026-11-07', 'PRD004', 22620, 'UT', 90.48),
+(6984, 25000, '2026-05-09', '2027-05-09', 'PRD004', 22620, 'UT', 90.48),
 (6985, 60000, '2026-07-02', '2028-05-04', 'PRD005', 55206, 'QA', 92.01),
 (6986, 75000, '2022-09-27', '2024-07-24', 'PRD006', 69900, 'UT', 93.2),
 (6987, 15000, '2022-05-28', '2024-02-26', 'PRD007', 14070, 'UT', 93.8),
@@ -4939,3 +4939,24 @@ INSERT INTO Product_Recall (Recall_ID, Batch_No, Date_Initiated, Reason, Qty_Rec
 -- Production log entries:       1000
 -- FG transactions added:        400
 -- Product recalls added:        99
+
+-- =====================================================================
+-- 15. Reconcile batch status with the latest QC result
+-- (historical rows: PASSED -> released 'A', FAILED/RECALLED -> 'R',
+--  untested -> 'UT'). Same rule as at the end of 01_schema_and_data.sql.
+-- =====================================================================
+UPDATE Batch B
+SET UT_Q_A = CASE
+                 WHEN L.Results = 'PASSED' THEN 'A'
+                 WHEN L.Results IN ('FAILED', 'RECALLED') THEN 'R'
+                 ELSE 'UT'
+             END
+FROM Batch B2
+LEFT JOIN LATERAL (
+    SELECT Results FROM Product_Quality_Check Q
+    WHERE Q.Batch_No = B2.Batch_No
+    ORDER BY Q.Analysis_Date DESC, Q.Report_ID DESC
+    LIMIT 1
+) L ON TRUE
+WHERE B.Batch_No = B2.Batch_No
+  AND B.Batch_No BETWEEN 6001 AND 7000;

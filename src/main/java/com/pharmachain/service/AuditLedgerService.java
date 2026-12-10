@@ -5,16 +5,17 @@ import com.pharmachain.entity.AuditLedger;
 import com.pharmachain.repository.AuditLedgerRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Sort;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 
 @Service
 @RequiredArgsConstructor
@@ -22,9 +23,24 @@ public class AuditLedgerService {
 
     private final AuditLedgerRepository auditLedgerRepository;
     private final ObjectMapper objectMapper;
+    private final JdbcTemplate jdbcTemplate;
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public synchronized void logAction(String action, String entityName, String entityId, Object payload) {
+    /** Arbitrary constant: the key of the transaction-scoped advisory lock that serializes ledger appends. */
+    private static final long LEDGER_LOCK_KEY = 7_461_001L;
+
+    /**
+     * Appends one entry to the hash chain.
+     *
+     * Runs in the CALLER's transaction (default REQUIRED, not REQUIRES_NEW): if the business
+     * action rolls back, its ledger entry rolls back with it, so the ledger never records an
+     * action that did not happen.
+     *
+     * Appends are serialized with a PostgreSQL transaction-level advisory lock rather than a
+     * Java "synchronized" block: the lock works across several app instances, and it is held
+     * until commit, so the next writer always reads the newly committed tail hash.
+     */
+    @Transactional
+    public void logAction(String action, String entityName, String entityId, Object payload) {
         String dataPayload = "";
         try {
             if (payload != null) {
@@ -40,7 +56,11 @@ public class AuditLedgerService {
             performedBy = authentication.getName();
         }
 
-        LocalDateTime timestamp = LocalDateTime.now();
+        // PostgreSQL TIMESTAMP keeps microseconds; Java can produce more digits (nanoseconds on
+        // some platforms). Truncate first so the hash recomputed from the stored row matches.
+        LocalDateTime timestamp = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
+
+        jdbcTemplate.queryForObject("SELECT 1 FROM pg_advisory_xact_lock(?)", Integer.class, LEDGER_LOCK_KEY);
 
         // Get the latest block for the previous hash
         AuditLedger lastRecord = auditLedgerRepository.findTopByOrderByIdDesc()
@@ -63,7 +83,7 @@ public class AuditLedgerService {
                 .currentHash(currentHash)
                 .build();
 
-        auditLedgerRepository.save(newRecord);
+        auditLedgerRepository.saveAndFlush(newRecord);
     }
 
     private String calculateSHA256(String input) {

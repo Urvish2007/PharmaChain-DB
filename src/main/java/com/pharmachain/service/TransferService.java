@@ -4,85 +4,113 @@ import com.pharmachain.entity.FacilityMaster;
 import com.pharmachain.entity.MaterialMaster;
 import com.pharmachain.entity.StockTransfer;
 import com.pharmachain.entity.Warehouse;
+import com.pharmachain.exception.BusinessRuleViolationException;
+import com.pharmachain.exception.ResourceNotFoundException;
 import com.pharmachain.repository.FacilityMasterRepository;
 import com.pharmachain.repository.MaterialMasterRepository;
 import com.pharmachain.repository.StockTransferRepository;
 import com.pharmachain.repository.WarehouseRepository;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
+/**
+ * Moves raw-material stock between facilities in two steps: initiate (stock leaves the
+ * source lot, status IN_TRANSIT) and receive (stock lands in a lot at the destination).
+ */
 @Service
+@RequiredArgsConstructor
 public class TransferService {
 
-    @Autowired
-    private StockTransferRepository stockTransferRepository;
+    /** Material lot statuses that may leave the building: approved by material QC. */
+    private static final Set<String> TRANSFERABLE_STATUSES = Set.of("QA", "A");
 
-    @Autowired
-    private FacilityMasterRepository facilityMasterRepository;
-
-    @Autowired
-    private MaterialMasterRepository materialMasterRepository;
-
-    @Autowired
-    private WarehouseRepository warehouseRepository;
+    private final StockTransferRepository stockTransferRepository;
+    private final FacilityMasterRepository facilityMasterRepository;
+    private final MaterialMasterRepository materialMasterRepository;
+    private final WarehouseRepository warehouseRepository;
+    private final AuditLedgerService auditLedgerService;
 
     @Transactional
-    public StockTransfer initiateTransfer(String fromFacilityId, String toFacilityId, String materialId, Long sourceInvoiceNo, BigDecimal quantity) {
-        FacilityMaster from = facilityMasterRepository.findById(fromFacilityId)
-                .orElseThrow(() -> new RuntimeException("Source facility not found"));
-        FacilityMaster to = facilityMasterRepository.findById(toFacilityId)
-                .orElseThrow(() -> new RuntimeException("Destination facility not found"));
-        MaterialMaster material = materialMasterRepository.findById(materialId)
-                .orElseThrow(() -> new RuntimeException("Material not found"));
-
-        Warehouse sourceStock = warehouseRepository.findByMaterialIdAndInvoiceNoAndFacilityFacilityId(materialId, sourceInvoiceNo, fromFacilityId)
-                .orElseThrow(() -> new RuntimeException("Source stock not found"));
-
-        if (sourceStock.getStock().compareTo(quantity) < 0) {
-            throw new RuntimeException("Insufficient stock in source facility");
+    public StockTransfer initiateTransfer(String fromFacilityId, String toFacilityId, String materialId,
+                                         Long sourceInvoiceNo, BigDecimal quantity) {
+        if (quantity == null || quantity.signum() <= 0) {
+            throw new BusinessRuleViolationException("Transfer quantity must be greater than zero");
+        }
+        if (fromFacilityId.equals(toFacilityId)) {
+            throw new BusinessRuleViolationException("Source and destination facility must be different");
         }
 
-        // Deduct from source
+        FacilityMaster from = facilityMasterRepository.findById(fromFacilityId)
+                .orElseThrow(() -> ResourceNotFoundException.forId("Facility", fromFacilityId));
+        FacilityMaster to = facilityMasterRepository.findById(toFacilityId)
+                .orElseThrow(() -> ResourceNotFoundException.forId("Facility", toFacilityId));
+        MaterialMaster material = materialMasterRepository.findById(materialId)
+                .orElseThrow(() -> ResourceNotFoundException.forId("Material", materialId));
+
+        Warehouse sourceStock = warehouseRepository
+                .findByMaterialIdAndInvoiceNoAndFacilityFacilityId(materialId, sourceInvoiceNo, fromFacilityId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "No stock of material '%s' from invoice %d at facility '%s'"
+                                .formatted(materialId, sourceInvoiceNo, fromFacilityId)));
+
+        if (!TRANSFERABLE_STATUSES.contains(sourceStock.getUtQA())) {
+            throw new BusinessRuleViolationException(
+                    "Only QC-approved stock can be transferred; this lot has status " + sourceStock.getUtQA());
+        }
+        if (sourceStock.getStock().compareTo(quantity) < 0) {
+            throw new BusinessRuleViolationException(
+                    "Insufficient stock in source facility: %s available, %s requested"
+                            .formatted(sourceStock.getStock(), quantity));
+        }
+
         sourceStock.setStock(sourceStock.getStock().subtract(quantity));
         warehouseRepository.save(sourceStock);
 
         StockTransfer transfer = new StockTransfer();
-        transfer.setTransferId("TRN" + System.currentTimeMillis()); // simplified ID generation
+        // 20 chars max in the DB: "TRN-" + 16 hex characters of a random UUID (no collisions
+        // between two requests in the same millisecond, unlike a timestamp-based id)
+        transfer.setTransferId("TRN-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16).toUpperCase());
         transfer.setFromFacility(from);
         transfer.setToFacility(to);
         transfer.setMaterial(material);
         transfer.setQuantity(quantity);
         transfer.setStatus("IN_TRANSIT");
-        // transferDate is handled by DB default or entity listener
 
-        return stockTransferRepository.save(transfer);
+        StockTransfer saved = stockTransferRepository.saveAndFlush(transfer);
+        auditLedgerService.logAction("INITIATE_TRANSFER", "StockTransfer", saved.getTransferId(), Map.of(
+                "from", fromFacilityId, "to", toFacilityId, "materialId", materialId,
+                "sourceInvoiceNo", sourceInvoiceNo, "quantity", quantity));
+        return saved;
     }
 
     @Transactional
     public StockTransfer receiveTransfer(String transferId, Long targetInvoiceNo) {
         StockTransfer transfer = stockTransferRepository.findById(transferId)
-                .orElseThrow(() -> new RuntimeException("Transfer not found"));
+                .orElseThrow(() -> ResourceNotFoundException.forId("Transfer", transferId));
 
         if (!"IN_TRANSIT".equals(transfer.getStatus())) {
-            throw new RuntimeException("Transfer is not in transit");
+            throw new BusinessRuleViolationException(
+                    "Transfer " + transferId + " is not in transit (status " + transfer.getStatus() + ")");
         }
 
         FacilityMaster toFacility = transfer.getToFacility();
         MaterialMaster material = transfer.getMaterial();
 
-        // Find or create target warehouse record
-        Warehouse targetStock = warehouseRepository.findByMaterialIdAndInvoiceNoAndFacilityFacilityId(material.getMaterialId(), targetInvoiceNo, toFacility.getFacilityId())
+        Warehouse targetStock = warehouseRepository
+                .findByMaterialIdAndInvoiceNoAndFacilityFacilityId(material.getMaterialId(), targetInvoiceNo, toFacility.getFacilityId())
                 .orElseGet(() -> {
                     Warehouse w = new Warehouse();
                     w.setMaterialId(material.getMaterialId());
                     w.setInvoiceNo(targetInvoiceNo);
                     w.setFacility(toFacility);
-                    w.setUtQA("QA"); // Assuming received stock needs QA or carries over
+                    w.setUtQA("QA"); // only QC-approved stock can be sent (see initiateTransfer)
                     w.setStock(BigDecimal.ZERO);
                     return w;
                 });
@@ -92,7 +120,9 @@ public class TransferService {
 
         transfer.setStatus("RECEIVED");
         transfer.setReceiveDate(LocalDateTime.now());
-
-        return stockTransferRepository.save(transfer);
+        StockTransfer saved = stockTransferRepository.saveAndFlush(transfer);
+        auditLedgerService.logAction("RECEIVE_TRANSFER", "StockTransfer", transferId,
+                Map.of("targetInvoiceNo", targetInvoiceNo));
+        return saved;
     }
 }

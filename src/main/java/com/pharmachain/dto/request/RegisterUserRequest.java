@@ -13,7 +13,7 @@ public record RegisterUserRequest(
         @NotBlank String username,
         @NotBlank @Size(min = 8, message = "password must be at least 8 characters") String password,
         String empId,
-        @NotBlank @Pattern(regexp = "ADMIN|QC_ANALYST|WAREHOUSE_MANAGER|PRODUCTION_SUPERVISOR|SALES|AUDITOR")
+        @NotBlank @Pattern(regexp = "ADMIN|QC_ANALYST|QUALITY_ASSURANCE|WAREHOUSE_MANAGER|PRODUCTION_SUPERVISOR|SALES|AUDITOR")
         String role
 ) {
 }

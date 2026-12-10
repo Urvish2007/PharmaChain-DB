@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import api from '../api/client';
 import { motion } from 'framer-motion';
 import { ShieldCheck, ShieldAlert, Link, Lock, Hash, Clock, User, Box } from 'lucide-react';
+import { apiErrorMessage } from '../utils/apiError';
 
 interface LedgerRecord {
   id: number;
@@ -47,9 +48,9 @@ const AuditLedger = () => {
     try {
       const res = await api.get('/audit-ledger/verify');
       setVerificationResult(res.data);
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      setVerificationResult({ isValid: false, message: err.response?.data?.message || 'Verification request failed' });
+      setVerificationResult({ isValid: false, message: apiErrorMessage(err, 'Verification request failed') });
     } finally {
       setVerifying(false);
     }

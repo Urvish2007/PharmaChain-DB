@@ -19,6 +19,8 @@ public record CreateBatchRequest(
         @NotNull LocalDate mfgDate,
         @NotNull LocalDate expDate,
         @NotBlank String productId,
-        @PositiveOrZero BigDecimal stockQty
+        @PositiveOrZero BigDecimal stockQty,
+        // Optional - defaults to app.default-facility-id (FAC001)
+        String facilityId
 ) {
 }

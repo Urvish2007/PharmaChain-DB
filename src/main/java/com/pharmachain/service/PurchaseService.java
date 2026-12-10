@@ -25,6 +25,7 @@ public class PurchaseService {
     private final TransactionRepository transactionRepository;
     private final WarehouseRepository warehouseRepository;
     private final RmTransactionRepository rmTransactionRepository;
+    private final FacilityResolver facilityResolver;
 
     /**
      * invoiceNo is client-supplied, so Transaction's save() would call merge() (not persist())
@@ -55,6 +56,7 @@ public class PurchaseService {
                 .invoiceNo(request.invoiceNo())
                 .utQA(request.utQA() != null ? request.utQA() : "UT")
                 .stock(request.quantity())
+                .facility(facilityResolver.resolve(request.facilityId()))
                 .build();
         lot = warehouseRepository.save(lot); // generates item_id
 

@@ -1,3 +1,8 @@
+> **Update (Dec 2026):** a second review found and fixed 30 further problems - see
+> [`docs/FIXES-2026-12.md`](docs/FIXES-2026-12.md). Two statements below are now outdated:
+> CORS `*` with credentials was **not** safe (origins now come from `CORS_ALLOWED_ORIGINS`), and the
+> DB scripts did **not** load cleanly (they now load with zero errors under `ON_ERROR_STOP`).
+
 # Architecture Review — PharmaChain Backend
 
 Scope: full read-through of every Java file, the DDL/triggers/views/procedure, `pom.xml`,

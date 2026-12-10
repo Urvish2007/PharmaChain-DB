@@ -8,6 +8,7 @@ import { GlassCard } from '../components/ui/GlassCard';
 import { GlassButton } from '../components/ui/GlassButton';
 import SkeletonLoader from '../components/ui/SkeletonLoader';
 import { motion } from 'framer-motion';
+import { apiErrorStatus } from '../utils/apiError';
 
 const StaffDirectory: React.FC = () => {
   const { user } = useAuth();
@@ -21,14 +22,20 @@ const StaffDirectory: React.FC = () => {
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
   const [isDeptDropdownOpen, setIsDeptDropdownOpen] = useState(false);
   const [deptSearch, setDeptSearch] = useState('');
+  // Hooks must run in the same order on every render, so these live above the early
+  // "access denied" return (they were below it before, which breaks the Rules of Hooks).
+  const [currentPage, setCurrentPage] = useState(1);
+  // Reset page when filters change
+  useEffect(() => { setCurrentPage(1); }, [deptFilter, search]);
+
   const fetchData = async () => {
     setLoading(true);
     try {
       const response = await api.get<Employee[]>('/employees');
       setData(response.data);
       setError('');
-    } catch (err: any) {
-      if (err.response?.status === 403) {
+    } catch (err) {
+      if (apiErrorStatus(err) === 403) {
         setError('Access denied. Admin privileges required.');
       } else {
         setError('Failed to fetch staff data. Please ensure the backend is running.');
@@ -107,12 +114,8 @@ const StaffDirectory: React.FC = () => {
   });
 
   const ITEMS_PER_PAGE = 25;
-  const [currentPage, setCurrentPage] = useState(1);
   const totalPages = Math.ceil(filtered.length / ITEMS_PER_PAGE);
   const paginatedData = filtered.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE);
-
-  // Reset page when filters change
-  useEffect(() => { setCurrentPage(1); }, [deptFilter, search]);
 
   // Stats
   const activeCount = data.filter(e => e.status === 'Active').length;

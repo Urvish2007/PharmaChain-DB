@@ -52,7 +52,7 @@ public class QualityCheckService {
                 .results(request.results())
                 .empId(request.empId())
                 .build();
-        MaterialQualityCheck savedCheck = materialQcRepository.save(check);
+        MaterialQualityCheck savedCheck = materialQcRepository.saveAndFlush(check);
         
         auditLedgerService.logAction("MATERIAL_QC_SUBMIT", "MaterialQualityCheck", 
             request.reportId(), request);
@@ -71,7 +71,8 @@ public class QualityCheckService {
 
     /**
      * Submits the finished-goods lab result for a batch. Once results = 'PASSED' is saved here,
-     * FG_Transaction sales of the batch are allowed to go through trg_prevent_bad_sales; a later
+     * trg_sync_product_qa moves the batch to QA (awaiting QA release); after the release, sales
+     * pass trg_prevent_bad_sales. A later
      * genuine UPDATE of this row (e.g. correcting a result) is captured automatically into
      * QC_Audit_Log by trg_audit_qc_changes, so no explicit audit call is needed in this service.
      *
@@ -97,7 +98,7 @@ public class QualityCheckService {
                 .results(request.results())
                 .empId(request.empId())
                 .build();
-        ProductQualityCheck savedCheck = productQcRepository.save(check);
+        ProductQualityCheck savedCheck = productQcRepository.saveAndFlush(check);
         
         auditLedgerService.logAction("PRODUCT_QC_SUBMIT", "ProductQualityCheck", 
             request.reportId(), request);

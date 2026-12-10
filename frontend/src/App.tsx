@@ -1,28 +1,39 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import AuthLayout from './layouts/AuthLayout';
 import MainLayout from './layouts/MainLayout';
 import Login from './pages/Login';
-import InventoryDashboard from './pages/InventoryDashboard';
-import ExpiryDashboard from './pages/ExpiryDashboard';
-import TraceabilityDashboard from './pages/TraceabilityDashboard';
-import TransactionsDashboard from './pages/TransactionsDashboard';
-import FinancialDashboard from './pages/FinancialDashboard';
-import BatchesManagement from './pages/BatchesManagement';
-import Copilot from './pages/Copilot';
-import StaffDirectory from './pages/StaffDirectory';
-import AuditLedger from './pages/AuditLedger';
-import IotDashboard from './pages/IotDashboard';
-import PublicTracking from './pages/PublicTracking';
-import AmbientBackground from './components/3d/AmbientBackground';
+
+// Pages (and the 3D background, which pulls in three.js) are code-split, so the first page
+// load downloads only what it shows instead of one 500 kB+ bundle.
+const InventoryDashboard = lazy(() => import('./pages/InventoryDashboard'));
+const ExpiryDashboard = lazy(() => import('./pages/ExpiryDashboard'));
+const TraceabilityDashboard = lazy(() => import('./pages/TraceabilityDashboard'));
+const TransactionsDashboard = lazy(() => import('./pages/TransactionsDashboard'));
+const FinancialDashboard = lazy(() => import('./pages/FinancialDashboard'));
+const BatchesManagement = lazy(() => import('./pages/BatchesManagement'));
+const Copilot = lazy(() => import('./pages/Copilot'));
+const StaffDirectory = lazy(() => import('./pages/StaffDirectory'));
+const AuditLedger = lazy(() => import('./pages/AuditLedger'));
+const IotDashboard = lazy(() => import('./pages/IotDashboard'));
+const PublicTracking = lazy(() => import('./pages/PublicTracking'));
+const AmbientBackground = lazy(() => import('./components/3d/AmbientBackground'));
+
+function PageFallback() {
+  return <div className="p-8 text-sm text-white/40">Loading...</div>;
+}
 
 function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <AmbientBackground />
+        <Suspense fallback={null}>
+          <AmbientBackground />
+        </Suspense>
         {/* Isolation wrapper ensures content always renders above the WebGL canvas */}
         <div style={{ position: 'relative', zIndex: 1, isolation: 'isolate' }}>
+          <Suspense fallback={<PageFallback />}>
           <Routes>
             {/* Public Routes */}
             <Route path="/tracking" element={<PublicTracking />} />
@@ -50,6 +61,7 @@ function App() {
             {/* Catch all */}
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </Suspense>
         </div>
       </BrowserRouter>
     </AuthProvider>
@@ -58,4 +70,3 @@ function App() {
 
 export default App;
 
-// Trigger HMR

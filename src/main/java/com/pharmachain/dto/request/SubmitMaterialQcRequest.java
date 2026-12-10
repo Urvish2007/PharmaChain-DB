@@ -1,6 +1,7 @@
 package com.pharmachain.dto.request;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
@@ -15,7 +16,7 @@ public record SubmitMaterialQcRequest(
         @NotNull @Positive BigDecimal sampleSize,
         @NotBlank String test,
         @NotBlank String limits,
-        @NotBlank String results,
+        @NotBlank @Pattern(regexp = "PASSED|FAILED", message = "must be PASSED or FAILED") String results,
         String empId
 ) {
 }

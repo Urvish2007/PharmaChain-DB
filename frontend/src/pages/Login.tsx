@@ -7,6 +7,7 @@ import { GlassInput } from '../components/ui/GlassInput';
 import { GlassButton } from '../components/ui/GlassButton';
 import { User, Lock, AlertCircle } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { apiErrorMessage, isNetworkError } from '../utils/apiError';
 
 const Login: React.FC = () => {
   const [username, setUsername] = useState('');
@@ -26,11 +27,11 @@ const Login: React.FC = () => {
         password,
       });
       login(response.data, username);
-    } catch (err: any) {
-      if (err.code === 'ERR_NETWORK') {
+    } catch (err) {
+      if (isNetworkError(err)) {
         setError('Network error: Cannot connect to the backend server. Is it running?');
       } else {
-        setError(err.response?.data?.message || 'Invalid credentials. Please try again.');
+        setError(apiErrorMessage(err, 'Invalid credentials. Please try again.'));
       }
     } finally {
       setLoading(false);

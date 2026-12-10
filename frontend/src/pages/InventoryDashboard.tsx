@@ -18,7 +18,7 @@ const InventoryDashboard: React.FC = () => {
       const response = await api.get<InventoryShortage[]>('/dashboards/inventory-shortage');
       setData(response.data);
       setError('');
-    } catch (err: any) {
+    } catch {
       setError('Failed to fetch inventory shortage data. Please ensure the backend is running.');
     } finally {
       setLoading(false);

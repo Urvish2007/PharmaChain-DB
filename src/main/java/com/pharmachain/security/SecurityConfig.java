@@ -1,6 +1,7 @@
 package com.pharmachain.security;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -18,6 +19,7 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -38,6 +40,14 @@ public class SecurityConfig {
     private final RestAccessDeniedHandler accessDeniedHandler;
     private final AppUserDetailsService userDetailsService;
 
+    /**
+     * Comma-separated list of frontend origins allowed to call this API from a browser, e.g.
+     * "http://localhost:5173,https://pharmachain-frontend.onrender.com". A bare host such as
+     * "pharmachain-frontend.onrender.com" (what Render's fromService/host gives) is treated as https.
+     */
+    @Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:3000}")
+    private String allowedOrigins;
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
@@ -48,7 +58,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/v1/auth/login", "/api/public/**").permitAll()
+                        .requestMatchers("/api/v1/auth/login", "/api/v1/public/**").permitAll()
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/api-docs/**", "/v3/api-docs/**")
                         .permitAll()
                         .requestMatchers("/actuator/health").permitAll()
@@ -77,15 +87,23 @@ public class SecurityConfig {
     }
 
     /**
-     * Wide open for local development and demoing against a separate frontend. Tighten
-     * allowedOrigins to your actual frontend's origin before deploying anywhere real.
+     * Only the configured frontend origins may make credentialed cross-origin calls. A wildcard
+     * origin combined with allowCredentials(true) would let any website call the API from a
+     * logged-in user's browser.
      */
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
+        List<String> origins = Arrays.stream(allowedOrigins.split(","))
+                .map(String::trim)
+                .filter(origin -> !origin.isEmpty())
+                .map(origin -> origin.contains("://") ? origin : "https://" + origin)
+                .map(origin -> origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin)
+                .toList();
+
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOriginPatterns(List.of("*"));
+        configuration.setAllowedOriginPatterns(origins);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("*"));
+        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         configuration.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

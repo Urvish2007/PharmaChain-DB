@@ -14,6 +14,7 @@
   <description>Spring Boot REST + JPA layer on top of the PharmaChain-DB PostgreSQL schema</description>
   <properties>
     <java.version>21</java.version>
+    <testcontainers.version>1.21.4</testcontainers.version>
   </properties>
   <dependencies>
     <!-- Core web + data -->
@@ -130,7 +131,7 @@
       <dependency>
         <groupId>org.testcontainers</groupId>
         <artifactId>testcontainers-bom</artifactId>
-        <version>1.20.1</version>
+        <version>${testcontainers.version}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -144,6 +145,20 @@
     </dependencies>
   </dependencyManagement>
   <build>
+    <testResources>
+      <testResource>
+        <directory>src/test/resources</directory>
+      </testResource>
+      <!-- The integration test loads the REAL db/*.sql scripts (one source of truth) instead of
+           stale copies under src/test/resources/db. They land on the test classpath as db/*.sql. -->
+      <testResource>
+        <directory>${project.basedir}/db</directory>
+        <targetPath>db</targetPath>
+        <includes>
+          <include>*.sql</include>
+        </includes>
+      </testResource>
+    </testResources>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>

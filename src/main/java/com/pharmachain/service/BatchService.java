@@ -26,6 +26,7 @@ public class BatchService {
     private final WarehouseRepository warehouseRepository;
     private final MaterialDispensingRepository dispensingRepository;
     private final AuditLedgerService auditLedgerService;
+    private final FacilityResolver facilityResolver;
 
     public List<Batch> findAll() {
         return batchRepository.findAll();
@@ -72,8 +73,11 @@ public class BatchService {
                 .productId(request.productId())
                 .stockQty(request.stockQty() != null ? request.stockQty() : request.batchSize())
                 .utQA("UT")
+                .facility(facilityResolver.resolve(request.facilityId()))
                 .build();
-        Batch savedBatch = batchRepository.save(batch);
+        // saveAndFlush: the INSERT (and trg_strict_batch_dates) runs now, so a rejected batch
+        // can never be written to the audit ledger as if it had been created.
+        Batch savedBatch = batchRepository.saveAndFlush(batch);
         
         auditLedgerService.logAction("CREATE_BATCH", "Batch", savedBatch.getBatchNo().toString(), request);
         return savedBatch;
@@ -107,6 +111,11 @@ public class BatchService {
                             .formatted(request.itemId(), request.batchNo()));
         }
 
+        if ("R".equals(lot.getUtQA())) {
+            throw new BusinessRuleViolationException(
+                    "Warehouse item %d was rejected by material QC and cannot be dispensed".formatted(request.itemId()));
+        }
+
         if (lot.getStock().compareTo(request.quantityIssued()) < 0) {
             throw new BusinessRuleViolationException(
                     "Not enough stock: item %d has %s units left, requested %s"
@@ -118,7 +127,7 @@ public class BatchService {
                 .quantityIssued(request.quantityIssued())
                 .build();
         // trg_deduct_stock_on_dispense fires here and decrements Warehouse.stock atomically.
-        MaterialDispensing savedDispensing = dispensingRepository.save(dispensing);
+        MaterialDispensing savedDispensing = dispensingRepository.saveAndFlush(dispensing);
         
         auditLedgerService.logAction("DISPENSE_MATERIAL", "MaterialDispensing", 
             request.batchNo() + "-" + request.itemId(), request);
@@ -137,7 +146,7 @@ public class BatchService {
             throw new BusinessRuleViolationException(
                     "Expiry date must be at least 6 months after the manufacturing date");
         }
-        
+
         batch.setBatchSize(request.batchSize());
         batch.setMfgDate(request.mfgDate());
         batch.setExpDate(request.expDate());
@@ -145,22 +154,41 @@ public class BatchService {
         if (request.stockQty() != null) {
             batch.setStockQty(request.stockQty());
         }
-        return batchRepository.save(batch);
+        if (request.facilityId() != null && !request.facilityId().isBlank()) {
+            batch.setFacility(facilityResolver.resolve(request.facilityId()));
+        }
+        Batch saved = batchRepository.saveAndFlush(batch);
+        auditLedgerService.logAction("UPDATE_BATCH", "Batch", batchNo.toString(), request);
+        return saved;
     }
 
+    /**
+     * QA release: QA -> A. A batch only reaches QA when a PASSED product QC report is saved
+     * (trg_sync_product_qa), so a batch can never be released without passing QC.
+     */
     @Transactional
     public Batch releaseQA(Long batchNo) {
         Batch batch = findById(batchNo);
-        if (!"UT".equals(batch.getUtQA())) {
-            throw new BusinessRuleViolationException("Batch is not under test (UT). Current status: " + batch.getUtQA());
+        if (!"QA".equals(batch.getUtQA())) {
+            throw new BusinessRuleViolationException(
+                    "Only a batch that has passed QC (status QA) can be released. Current status: " + batch.getUtQA());
         }
         batch.setUtQA("A");
-        return batchRepository.save(batch);
+        Batch saved = batchRepository.saveAndFlush(batch);
+        auditLedgerService.logAction("QA_RELEASE", "Batch", batchNo.toString(), "QA -> A");
+        return saved;
     }
 
+    /**
+     * Hard delete is only possible for a batch with no GMP records (QC reports, dispensing,
+     * production logs, sales, recalls, serials) - the foreign keys are ON DELETE RESTRICT, so
+     * Postgres refuses otherwise and the client gets a 422 explaining why.
+     */
     @Transactional
     public void deleteBatch(Long batchNo) {
         Batch batch = findById(batchNo);
         batchRepository.delete(batch);
+        batchRepository.flush();
+        auditLedgerService.logAction("DELETE_BATCH", "Batch", batchNo.toString(), null);
     }
 }

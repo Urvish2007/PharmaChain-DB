@@ -23,6 +23,7 @@ public class SalesService {
 
     private final TransactionRepository transactionRepository;
     private final FgTransactionRepository fgTransactionRepository;
+    private final AuditLedgerService auditLedgerService;
 
     /**
      * invoiceNo is client-supplied and Transactions is a single shared table for both buy and
@@ -47,7 +48,7 @@ public class SalesService {
                 .accountNo(request.accountNo())
                 .totalValue(request.totalValue())
                 .build();
-        transactionRepository.save(transaction);
+        transactionRepository.saveAndFlush(transaction);
 
         FgTransaction sale = FgTransaction.builder()
                 .id(FgTransactionId.builder()
@@ -57,6 +58,11 @@ public class SalesService {
                 .saleQty(request.saleQty())
                 .val(request.totalValue())
                 .build();
-        return fgTransactionRepository.save(sale);
+        // saveAndFlush: trg_prevent_bad_sales (QC result, QA release, expiry, unsold stock)
+        // runs here, inside this method, so a rejected sale is never written to the ledger.
+        FgTransaction saved = fgTransactionRepository.saveAndFlush(sale);
+        auditLedgerService.logAction("RECORD_SALE", "FgTransaction",
+                request.invoiceNo() + "-" + request.batchNo(), request);
+        return saved;
     }
 }

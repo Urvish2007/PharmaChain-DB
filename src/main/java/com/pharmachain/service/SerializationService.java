@@ -5,38 +5,43 @@ import com.pharmachain.entity.Batch;
 import com.pharmachain.entity.ProductMaster;
 import com.pharmachain.entity.ProductQualityCheck;
 import com.pharmachain.entity.ProductSerialization;
+import com.pharmachain.exception.BusinessRuleViolationException;
+import com.pharmachain.exception.ResourceNotFoundException;
 import com.pharmachain.repository.BatchRepository;
 import com.pharmachain.repository.ProductMasterRepository;
 import com.pharmachain.repository.ProductQualityCheckRepository;
 import com.pharmachain.repository.ProductSerializationRepository;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 @Service
+@RequiredArgsConstructor
 public class SerializationService {
 
-    @Autowired
-    private ProductSerializationRepository serializationRepository;
+    private final ProductSerializationRepository serializationRepository;
+    private final BatchRepository batchRepository;
+    private final ProductMasterRepository productMasterRepository;
+    private final ProductQualityCheckRepository qcRepository;
+    private final AuditLedgerService auditLedgerService;
 
-    @Autowired
-    private BatchRepository batchRepository;
-
-    @Autowired
-    private ProductMasterRepository productMasterRepository;
-
-    @Autowired
-    private ProductQualityCheckRepository qcRepository;
-
+    @Transactional
     public List<ProductSerialization> generateSerialNumbers(Long batchNo, int count) {
         Batch batch = batchRepository.findById(batchNo)
-                .orElseThrow(() -> new RuntimeException("Batch not found"));
+                .orElseThrow(() -> ResourceNotFoundException.forId("Batch", batchNo));
 
-        List<ProductSerialization> serials = new ArrayList<>();
+        if ("R".equals(batch.getUtQA())) {
+            throw new BusinessRuleViolationException(
+                    "Batch " + batchNo + " is rejected/recalled - serial numbers cannot be generated for it");
+        }
+
+        List<ProductSerialization> serials = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             ProductSerialization ps = new ProductSerialization();
             ps.setSerialNo(UUID.randomUUID().toString());
@@ -44,9 +49,12 @@ public class SerializationService {
             ps.setStatus("ACTIVE");
             serials.add(ps);
         }
-        return serializationRepository.saveAll(serials);
+        List<ProductSerialization> saved = serializationRepository.saveAll(serials);
+        auditLedgerService.logAction("GENERATE_SERIALS", "Batch", batchNo.toString(), "count=" + count);
+        return saved;
     }
 
+    @Transactional(readOnly = true)
     public TrackingResponse trackMedicine(String serialNo) {
         Optional<ProductSerialization> optSerial = serializationRepository.findById(serialNo);
         if (optSerial.isEmpty()) {
@@ -58,24 +66,32 @@ public class SerializationService {
 
         ProductSerialization ps = optSerial.get();
         Batch batch = ps.getBatch();
-        
+
         String productName = "Unknown";
-        Optional<ProductMaster> optProd = productMasterRepository.findById(batch.getProductId());
-        if (optProd.isPresent()) {
-            productName = optProd.get().getProductName();
+        if (batch.getProductId() != null) {
+            Optional<ProductMaster> optProd = productMasterRepository.findById(batch.getProductId());
+            if (optProd.isPresent()) {
+                productName = optProd.get().getProductName();
+            }
         }
 
         String qcStatus = "PENDING";
         List<ProductQualityCheck> qcList = qcRepository.findByBatchNoOrderByAnalysisDateDesc(batch.getBatchNo());
         if (!qcList.isEmpty()) {
-            qcStatus = qcList.get(0).getResults(); // "PASSED" or "FAILED"
+            qcStatus = qcList.get(0).getResults(); // PASSED / FAILED / RECALLED
         }
 
-        String authStatus = "Authentic";
-        if ("RECALLED".equals(ps.getStatus())) {
-            authStatus = "Recalled";
-        } else if ("FAILED".equals(qcStatus)) {
+        String authStatus;
+        if ("RECALLED".equals(ps.getStatus()) || "RECALLED".equals(qcStatus)) {
+            authStatus = "Recalled - do not use";
+        } else if ("FAILED".equals(qcStatus) || "R".equals(batch.getUtQA())) {
             authStatus = "Quarantined (QC Failed)";
+        } else if (batch.getExpDate() != null && batch.getExpDate().isBefore(LocalDate.now())) {
+            authStatus = "Expired - do not use";
+        } else if (!"A".equals(batch.getUtQA())) {
+            authStatus = "Not yet released for sale";
+        } else {
+            authStatus = "Authentic";
         }
 
         return TrackingResponse.builder()

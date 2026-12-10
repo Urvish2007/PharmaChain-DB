@@ -6,6 +6,7 @@ import { MessageSquare, Send, User, Bot, AlertCircle } from 'lucide-react';
 import { GlassCard } from '../components/ui/GlassCard';
 import { GlassInput } from '../components/ui/GlassInput';
 import { motion, AnimatePresence } from 'framer-motion';
+import { apiErrorMessage } from '../utils/apiError';
 
 interface Message {
   role: 'user' | 'assistant';
@@ -58,11 +59,8 @@ const Copilot: React.FC = () => {
           body: 'The AI Copilot has responded to your question.',
         });
       }
-    } catch (err: any) {
-      const serverMsg = err?.response?.data?.message
-        || err?.response?.data?.error
-        || err?.message
-        || '';
+    } catch (err) {
+      const serverMsg = apiErrorMessage(err, err instanceof Error ? err.message : '');
       const detail = serverMsg
         ? `Error: ${serverMsg}`
         : 'Sorry, I encountered an error while processing your request. Please check that the backend is running and try again.';

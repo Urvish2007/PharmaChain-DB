@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import api from '../api/client';
 import { motion } from 'framer-motion';
 import { Thermometer, Activity, AlertTriangle, Send, RefreshCw, Box } from 'lucide-react';
 import { GlassCard } from '../components/ui/GlassCard';
+import { apiErrorMessage } from '../utils/apiError';
 
 interface Batch {
   batchNo: number;
@@ -19,16 +20,19 @@ const IotDashboard = () => {
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error', message: string } | null>(null);
 
-  const fetchBatches = async () => {
+  const fetchBatches = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get('/batches');
       if (Array.isArray(res.data)) {
-        const activeBatches = res.data.filter((b: Batch) => b.stockQty > 0 && b.utQA !== 'Q');
+        const activeBatches = res.data.filter((b: Batch) => b.stockQty > 0 && b.utQA !== 'R' && b.utQA !== 'QU');
         setBatches(activeBatches);
-        if (activeBatches.length > 0 && !selectedBatch) {
-          setSelectedBatch(activeBatches[0].batchNo);
-        }
+        // Keep the current selection if it is still active (a recalled batch drops out of the
+        // list after a cold-chain violation), otherwise select the first active batch.
+        setSelectedBatch(prev =>
+          prev !== null && activeBatches.some((b: Batch) => b.batchNo === prev)
+            ? prev
+            : (activeBatches[0]?.batchNo ?? null));
       } else {
         console.error('API did not return an array:', res.data);
         setBatches([]);
@@ -38,11 +42,11 @@ const IotDashboard = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchBatches();
-  }, []);
+  }, [fetchBatches]);
 
   const sendPing = async () => {
     if (!selectedBatch) return;
@@ -70,11 +74,11 @@ const IotDashboard = () => {
         setTimeout(fetchBatches, 1500);
       }
       
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
       setFeedback({
         type: 'error',
-        message: err.response?.data?.message || 'Failed to send IoT ping'
+        message: apiErrorMessage(err, 'Failed to send IoT ping')
       });
     } finally {
       setSending(false);
@@ -137,7 +141,7 @@ const IotDashboard = () => {
                     <div className="text-right">
                       <p className="text-sm font-medium text-gray-900 dark:text-white">{batch.stockQty} units</p>
                       <span className="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400">
-                        {batch.utQA === 'A' ? 'Approved' : 'Under Test'}
+                        {batch.utQA === 'A' ? 'Released' : batch.utQA === 'QA' ? 'QC Passed' : 'Under Test'}
                       </span>
                     </div>
                   </div>

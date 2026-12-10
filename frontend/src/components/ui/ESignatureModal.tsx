@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { GlassButton } from './GlassButton';
 import { useAuth } from '../../contexts/AuthContext';
 import api from '../../api/client';
+import { apiErrorMessage } from '../../utils/apiError';
 
 export interface SignatureConfig {
   entityId: string;
@@ -41,8 +42,8 @@ const ESignatureModal: React.FC<ESignatureModalProps> = ({ isOpen, onClose, onSu
       });
       setPassword('');
       onSuccess();
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Signature verification failed.');
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Signature verification failed.'));
     } finally {
       setLoading(false);
     }

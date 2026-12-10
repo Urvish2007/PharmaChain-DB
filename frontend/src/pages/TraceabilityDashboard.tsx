@@ -31,7 +31,7 @@ const TraceabilityDashboard: React.FC = () => {
       } else {
         setError('No traceability data found for this batch number.');
       }
-    } catch (err: any) {
+    } catch {
       setError('Failed to fetch traceability data. Verify the batch number.');
     } finally {
       setLoading(false);

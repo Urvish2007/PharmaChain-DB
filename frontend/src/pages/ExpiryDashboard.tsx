@@ -18,7 +18,7 @@ const ExpiryDashboard: React.FC = () => {
       const response = await api.get<ExpiryRisk[]>('/dashboards/expiry-risk');
       setData(response.data);
       setError('');
-    } catch (err: any) {
+    } catch {
       setError('Failed to fetch expiry risk data.');
     } finally {
       setLoading(false);

@@ -20,3 +20,27 @@ INSERT INTO audit_ledger (
     '0000000000000000000000000000000000000000000000000000000000000000',
     '811a91e1d752edce57b01851210168393e87d15fc3a3b53e77f0c1363e8a49ba'
 );
+
+-- The ledger is append-only: block edits and deletes at the database level
+-- (the hash chain would detect them, but it is better to stop them outright).
+CREATE OR REPLACE FUNCTION prevent_audit_ledger_changes()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'audit_ledger is append-only: % is not allowed.', TG_OP;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_audit_ledger_append_only ON audit_ledger;
+CREATE TRIGGER trg_audit_ledger_append_only
+BEFORE UPDATE OR DELETE ON audit_ledger
+FOR EACH ROW
+EXECUTE FUNCTION prevent_audit_ledger_changes();
+
+-- TRUNCATE bypasses row triggers, so block it separately
+DROP TRIGGER IF EXISTS trg_audit_ledger_no_truncate ON audit_ledger;
+CREATE TRIGGER trg_audit_ledger_no_truncate
+BEFORE TRUNCATE ON audit_ledger
+FOR EACH STATEMENT
+EXECUTE FUNCTION prevent_audit_ledger_changes();

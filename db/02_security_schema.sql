@@ -19,7 +19,8 @@ CREATE TABLE app_user (
     emp_id        VARCHAR(20) REFERENCES Employee_Master(emp_id),
     role          VARCHAR(30) NOT NULL
                   CHECK (role IN ('ADMIN', 'QC_ANALYST', 'WAREHOUSE_MANAGER',
-                                  'PRODUCTION_SUPERVISOR', 'SALES', 'AUDITOR')),
+                                  'PRODUCTION_SUPERVISOR', 'QUALITY_ASSURANCE',
+                                  'SALES', 'AUDITOR')),
     enabled       BOOLEAN NOT NULL DEFAULT TRUE,
     created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -39,4 +40,8 @@ INSERT INTO app_user (username, password_hash, role) VALUES
     ('sales.rep',  '$2b$10$xykztofz/L9ZonYmGL5Fce2BigbHdVR/YL/LlBUaAn8xkjPXxA9KW', 'SALES'),
     -- password: Audit@123 - read-only role: can authenticate and GET, but every write endpoint
     -- in this project deliberately excludes AUDITOR from its @PreAuthorize role list.
-    ('auditor',    '$2b$10$iukE.hRnf.G9fvEZKZXzo.6J78Eof.RqQDWCWeFCDXHyLHJ7ut.hu', 'AUDITOR');
+    ('auditor',    '$2b$10$iukE.hRnf.G9fvEZKZXzo.6J78Eof.RqQDWCWeFCDXHyLHJ7ut.hu', 'AUDITOR'),
+    -- password: Qa@12345 - releases QC-passed batches for sale (POST /batches/{id}/qa-release)
+    ('qa.manager', '$2b$10$m/lXoLSDuiY/WpD73wSjwenOsJE4p/LJU9xo1EZCtHFupZ9NWBkQi', 'QUALITY_ASSURANCE'),
+    -- password: Prod@123
+    ('prod.supervisor', '$2b$10$yDtbhDzuw8klGAqNcaeIqOTCNStGi8O3/DJAAyJVuuTlqg5lJ0GYe', 'PRODUCTION_SUPERVISOR');

@@ -46,8 +46,9 @@ public class QualityCheckController {
     }
 
     /**
-     * Submitting results = PASSED here is what unlocks a sale for the batch via
-     * trg_prevent_bad_sales; submitting FAILED locks it out just as immediately.
+     * Submitting results = PASSED moves the batch to status QA (QC passed, awaiting QA release);
+     * a QA user then releases it (POST /batches/{id}/qa-release) before it can be sold.
+     * Submitting FAILED rejects the batch (status R) immediately.
      */
     @PostMapping("/products")
     @PreAuthorize("hasAnyRole('ADMIN','QC_ANALYST')")

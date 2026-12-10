@@ -1,71 +1,33 @@
+-- =====================================================================
+-- 03_fda_compliance_triggers.sql
+-- Run AFTER 01_schema_and_data.sql and 02_security_schema.sql.
+--
+-- The sale, batch-date and dispensing rules are defined once, in
+-- 01_schema_and_data.sql. Older versions of this file redefined them
+-- with a different status vocabulary ('A' vs 'QA'), which blocked every
+-- sale. The block below removes those old duplicates if an existing
+-- database still has them, so this file is safe to re-run.
+-- =====================================================================
 SET search_path TO pharma_manufacturing;
 
--- Rule 1: Prevent Future Manufacturing Dates
-CREATE OR REPLACE FUNCTION check_mfg_date() RETURNS TRIGGER AS $$
-BEGIN
-    IF NEW.Mfg_Date > CURRENT_DATE THEN
-        RAISE EXCEPTION 'FDA Compliance Error: Manufacturing date cannot be in the future. (Batch: %)', NEW.Batch_No;
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
 DROP TRIGGER IF EXISTS trg_prevent_future_mfg_date ON Batch;
-CREATE TRIGGER trg_prevent_future_mfg_date
-BEFORE INSERT OR UPDATE ON Batch
-FOR EACH ROW EXECUTE FUNCTION check_mfg_date();
-
--- Rule 2: Prevent Sale of Unapproved Batches
-CREATE OR REPLACE FUNCTION check_qc_before_sale() RETURNS TRIGGER AS $$
-DECLARE
-    v_qc_status VARCHAR(2);
-BEGIN
-    SELECT UT_Q_A INTO v_qc_status FROM Batch WHERE Batch_No = NEW.Batch_No;
-    
-    IF v_qc_status != 'A' THEN
-        RAISE EXCEPTION 'FDA Compliance Error: Cannot sell Batch % because its QC Status is % (Must be A = Approved)', NEW.Batch_No, v_qc_status;
-    END IF;
-    
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
+DROP FUNCTION IF EXISTS check_mfg_date();
 DROP TRIGGER IF EXISTS trg_prevent_sale_without_qc ON FG_Transaction;
-CREATE TRIGGER trg_prevent_sale_without_qc
-BEFORE INSERT ON FG_Transaction
-FOR EACH ROW EXECUTE FUNCTION check_qc_before_sale();
+DROP FUNCTION IF EXISTS check_qc_before_sale();
+DROP FUNCTION IF EXISTS deduct_stock_on_dispense();
 
--- Rule 3: Deduct Stock On Dispense
-CREATE OR REPLACE FUNCTION deduct_stock_on_dispense() RETURNS TRIGGER AS $$
-DECLARE
-    v_current_stock NUMERIC(10);
-BEGIN
-    -- Get current stock
-    SELECT Stock INTO v_current_stock FROM Warehouse WHERE Item_ID = NEW.Item_ID FOR UPDATE;
-    
-    -- Check if we have enough stock
-    IF v_current_stock < NEW.Quantity_Issued THEN
-        RAISE EXCEPTION 'FDA Compliance Error: Insufficient stock. Attempted to dispense % units, but only % units available for Item %', NEW.Quantity_Issued, v_current_stock, NEW.Item_ID;
-    END IF;
-    
-    -- Deduct stock
-    UPDATE Warehouse SET Stock = Stock - NEW.Quantity_Issued WHERE Item_ID = NEW.Item_ID;
-    
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_deduct_stock_on_dispense ON Material_Dispensing;
-CREATE TRIGGER trg_deduct_stock_on_dispense
-BEFORE INSERT ON Material_Dispensing
-FOR EACH ROW EXECUTE FUNCTION deduct_stock_on_dispense();
-
--- Rule 4: Prevent Use of Uncalibrated Equipment
+-- ---------------------------------------------------------------------
+-- Rule: Prevent use of uncalibrated equipment.
+-- Checked against the production step's own Start_Time (not today's
+-- date), so historical logs that were valid when they happened stay
+-- valid forever.
+-- ---------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION fn_prevent_uncalibrated_equipment()
 RETURNS TRIGGER AS $$
 DECLARE
     v_last_calibration DATE;
-    v_freq_days NUMERIC(10);
+    v_freq_days        NUMERIC(10);
+    v_due              DATE;
 BEGIN
     IF NEW.Equipment_ID IS NOT NULL THEN
         SELECT Last_Calibration_Date, Calibration_Frequency_Days
@@ -73,9 +35,15 @@ BEGIN
         FROM Equipment_Master
         WHERE Equipment_ID = NEW.Equipment_ID;
 
-        IF v_last_calibration + (v_freq_days * interval '1 day') < CURRENT_DATE THEN
-            RAISE EXCEPTION 'FDA Compliance Violation: Equipment % is past its calibration due date (Due: %).', 
-                NEW.Equipment_ID, (v_last_calibration + (v_freq_days * interval '1 day'));
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'FDA Compliance Violation: Equipment % does not exist.', NEW.Equipment_ID;
+        END IF;
+
+        v_due := (v_last_calibration + (v_freq_days * INTERVAL '1 day'))::date;
+
+        IF v_due < NEW.Start_Time::date THEN
+            RAISE EXCEPTION 'FDA Compliance Violation: Equipment % was past its calibration due date (Due: %) when this step started (%).',
+                NEW.Equipment_ID, v_due, NEW.Start_Time;
         END IF;
     END IF;
     RETURN NEW;
@@ -87,5 +55,3 @@ CREATE TRIGGER trg_prevent_uncalibrated_equipment
 BEFORE INSERT OR UPDATE ON Production_Log
 FOR EACH ROW
 EXECUTE FUNCTION fn_prevent_uncalibrated_equipment();
-
-

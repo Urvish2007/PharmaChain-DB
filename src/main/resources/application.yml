@@ -1,5 +1,7 @@
 server:
-  port: 8081
+  # Render (and most PaaS) inject PORT; locally the backend listens on 8081, which is what the
+  # frontend's default API URL and the Dockerfile/docker-compose port mapping expect.
+  port: ${PORT:8081}
 
 spring:
   application:
@@ -23,7 +25,7 @@ spring:
   datasource:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:pharmachain}
     username: ${DB_USER:postgres}
-    password: ${DB_PASSWORD:1234}
+    password: ${DB_PASSWORD:postgres}
 
   jpa:
     # DDL already lives in schema_and_data.sql (tables, seed data, triggers, views, procedure) -
@@ -67,23 +69,36 @@ spring:
         index-type: HNSW
         distance-type: COSINE_DISTANCE
         dimensions: 768 # must match nomic-embed-text's output size
-        initialize-schema: false
-        # Deliberately left in the default "public" schema, not pharma_manufacturing: this
-        # table is a Spring-AI-managed concern, not part of the hand-designed business schema,
-        # and initializing it must not depend on db/01_schema_and_data.sql having run first.
+        # true: Spring AI creates the vector/hstore/uuid-ossp extensions and the compliance_docs
+        # table on startup (no db/*.sql script creates them, so with false the copilot failed with
+        # "relation compliance_docs does not exist"). Needs the pgvector image/extension - set
+        # PGVECTOR_INIT_SCHEMA=false only if you run a plain Postgres without pgvector and do not
+        # use the /api/v1/ai endpoints. The table lives in the default "public" schema.
+        initialize-schema: ${PGVECTOR_INIT_SCHEMA:true}
 
 springdoc:
+  # Handy locally; switch off in production (SWAGGER_ENABLED=false, already set in render.yaml)
+  # so the full API map is not published to the internet.
   swagger-ui:
     path: /swagger-ui.html
+    enabled: ${SWAGGER_ENABLED:true}
   api-docs:
     path: /api-docs
+    enabled: ${SWAGGER_ENABLED:true}
 
 app:
   jwt:
-    # 256-bit (32+ byte) HMAC-SHA256 signing key. This default is fine for local development
-    # only - override with the JWT_SECRET env var (a long random string) for anything else.
-    secret: ${JWT_SECRET:this-is-a-local-development-only-secret-change-it-before-deploying}
+    # 256-bit (32+ byte) HMAC-SHA256 signing key. NO default on purpose: a default checked into
+    # a public repo lets anyone forge an ADMIN token, so the app refuses to start without
+    # JWT_SECRET. Locally, put it in .env (copy .env.example) - spring-dotenv loads that file.
+    # Generate one with: openssl rand -base64 48
+    secret: ${JWT_SECRET}
     expiration-ms: ${JWT_EXPIRATION_MS:3600000} # 1 hour
+  # Facility used when a create-batch / purchase request does not name one
+  default-facility-id: ${DEFAULT_FACILITY_ID:FAC001}
+  cors:
+    # Comma-separated browser origins allowed to call the API (see SecurityConfig).
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
   ai:
     # Matches ComplianceDocsIngestionRunner's @ConditionalOnProperty (defaults to true when
     # absent). Exposed here as a named env var so a container can disable it without Ollama.

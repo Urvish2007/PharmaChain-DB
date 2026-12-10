@@ -54,7 +54,7 @@ const BatchFormModal: React.FC<BatchFormModalProps> = ({ isOpen, onClose, onSubm
     try {
       await onSubmit(formData);
       onClose();
-    } catch (err) {
+    } catch {
       // Error handling is managed by parent
     } finally {
       setLoading(false);

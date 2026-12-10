@@ -10,7 +10,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.sql.CallableStatement;
+import java.sql.PreparedStatement;
 import java.util.List;
 
 /**
@@ -27,12 +27,19 @@ public class RecallService {
 
     private final JdbcTemplate jdbcTemplate;
     private final ProductRecallRepository recallRepository;
+    private final DatabaseUserContext databaseUserContext;
+    private final AuditLedgerService auditLedgerService;
 
     @Transactional
     public void initiateRecall(InitiateRecallRequest request) {
+        // so the QC audit trail records who flipped the lab results to RECALLED
+        databaseUserContext.apply();
         jdbcTemplate.execute((ConnectionCallback<Void>) connection -> {
-            try (CallableStatement cs = connection.prepareCall(
-                    "{call pharma_manufacturing.execute_product_recall(?, ?, ?)}")) {
+            // Plain CALL, not the JDBC {call ...} escape: with PgJDBC's default
+            // escapeSyntaxCallMode=select, {call x(...)} is rewritten to "SELECT * FROM x(...)",
+            // which PostgreSQL rejects for a PROCEDURE ("... is a procedure").
+            try (PreparedStatement cs = connection.prepareStatement(
+                    "CALL pharma_manufacturing.execute_product_recall(?, ?, ?)")) {
                 cs.setString(1, request.recallId());
                 cs.setLong(2, request.batchNo());
                 cs.setString(3, request.reason());
@@ -40,6 +47,7 @@ public class RecallService {
             }
             return null;
         });
+        auditLedgerService.logAction("INITIATE_RECALL", "Batch", request.batchNo().toString(), request);
     }
 
     public List<ProductRecall> findAll() {

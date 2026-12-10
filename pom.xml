@@ -144,6 +144,20 @@
     </dependencies>
   </dependencyManagement>
   <build>
+    <testResources>
+      <testResource>
+        <directory>src/test/resources</directory>
+      </testResource>
+      <!-- The integration test loads the REAL db/*.sql scripts (one source of truth) instead of
+           stale copies under src/test/resources/db. They land on the test classpath as db/*.sql. -->
+      <testResource>
+        <directory>${project.basedir}/db</directory>
+        <targetPath>db</targetPath>
+        <includes>
+          <include>*.sql</include>
+        </includes>
+      </testResource>
+    </testResources>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>

@@ -3,7 +3,7 @@ package com.pharmachain.dto.request;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
-import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.Pattern;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -21,6 +21,9 @@ public record RecordPurchaseRequest(
         @NotNull @Positive BigDecimal totalValue,
         @NotBlank String materialId,
         @NotNull @Positive BigDecimal quantity,
-        @Size(max = 2, message = "must be at most 2 characters, matching the DB column") String utQA
+        @Pattern(regexp = "UT|QU", message = "a new lot must start as UT (under test) or QU (quarantine); "
+                + "approval only comes from a PASSED material QC report") String utQA,
+        // Optional - defaults to app.default-facility-id (FAC001)
+        String facilityId
 ) {
 }

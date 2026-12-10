@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Search, CheckCircle, AlertTriangle, Package, Calendar, Beaker, ShieldCheck } from 'lucide-react';
 import api from '../api/client';
+import { apiErrorMessage } from '../utils/apiError';
 
 interface TrackingResponse {
   serialNo: string;
@@ -27,10 +28,10 @@ const PublicTracking: React.FC = () => {
     setResult(null);
 
     try {
-      const response = await api.get(`/public/tracking/${serialNo}`);
+      const response = await api.get(`/public/tracking/${encodeURIComponent(serialNo.trim())}`);
       setResult(response.data);
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Could not verify serial number. Please check your input.');
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not verify serial number. Please check your input.'));
     } finally {
       setLoading(false);
     }

@@ -24,7 +24,9 @@ public class AiController {
      * Any authenticated role can ask - this is meant to be a general operational aid (why is
      * something blocked, what needs reordering, trace this batch), not a privileged action.
      */
+    // Read-only copilot: any signed-in role may ask (it can only read data, never change it)
     @PostMapping("/ask")
+    @PreAuthorize("isAuthenticated()")
     public AskResponse ask(@Valid @RequestBody AskRequest request) {
         return new AskResponse(copilotService.ask(request.question()));
     }

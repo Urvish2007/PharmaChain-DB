@@ -88,7 +88,7 @@ CREATE TABLE Warehouse (
     Material_ID VARCHAR(20) NOT NULL REFERENCES Material_Master(Material_ID) ON DELETE CASCADE ON UPDATE CASCADE,
     Invoice_No  NUMERIC(10) NOT NULL REFERENCES Transactions(Invoice_No) ON DELETE CASCADE ON UPDATE CASCADE,
     UT_Q_A      VARCHAR(2)  NOT NULL CHECK (UT_Q_A IN ('UT', 'QA', 'A', 'R', 'QU')),
-    Stock       NUMERIC(10) NOT NULL CHECK (Stock > 0),
+    Stock       NUMERIC(10) NOT NULL CHECK (Stock >= 0),
     CONSTRAINT uq_warehouse_mat_inv UNIQUE (Material_ID, Invoice_No)
 );
 
@@ -126,22 +126,22 @@ CREATE TABLE Batch (
     Batch_Size       NUMERIC(10) NOT NULL CHECK (Batch_Size > 0),
     Mfg_Date         DATE        NOT NULL,
     Exp_Date         DATE,
-    Product_ID       VARCHAR(20) REFERENCES Product_Master(Product_ID) ON DELETE CASCADE ON UPDATE CASCADE,
+    Product_ID       VARCHAR(20) REFERENCES Product_Master(Product_ID) ON DELETE RESTRICT ON UPDATE CASCADE,
     Stock_Qty        NUMERIC(10) NOT NULL CHECK (Stock_Qty >= 0),
     UT_Q_A           VARCHAR(2)  NOT NULL CHECK (UT_Q_A IN ('UT', 'QA', 'A', 'R', 'QU')),
     Yield_Percentage NUMERIC(5,2) DEFAULT 98.50 CHECK (Yield_Percentage >= 0 AND Yield_Percentage <= 100)
 );
 
 CREATE TABLE Material_Dispensing (
-    Batch_No         NUMERIC(10) NOT NULL REFERENCES Batch(Batch_No) ON DELETE CASCADE ON UPDATE CASCADE,
-    Item_ID          BIGINT      NOT NULL REFERENCES Warehouse(Item_ID) ON DELETE CASCADE ON UPDATE CASCADE,
+    Batch_No         NUMERIC(10) NOT NULL REFERENCES Batch(Batch_No) ON DELETE RESTRICT ON UPDATE CASCADE,
+    Item_ID          BIGINT      NOT NULL REFERENCES Warehouse(Item_ID) ON DELETE RESTRICT ON UPDATE CASCADE,
     Quantity_Issued  NUMERIC(10) NOT NULL CHECK (Quantity_Issued > 0),
     CONSTRAINT pk_material_dispensing PRIMARY KEY (Batch_No, Item_ID)
 );
 
 CREATE TABLE Production_Log (
     Log_ID        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    Batch_No      NUMERIC(10) NOT NULL REFERENCES Batch(Batch_No) ON DELETE CASCADE ON UPDATE CASCADE,
+    Batch_No      NUMERIC(10) NOT NULL REFERENCES Batch(Batch_No) ON DELETE RESTRICT ON UPDATE CASCADE,
     Equipment_ID  VARCHAR(20) REFERENCES Equipment_Master(Equipment_ID) ON DELETE SET NULL ON UPDATE CASCADE,
     Emp_ID        VARCHAR(20) REFERENCES Employee_Master(Emp_ID) ON DELETE SET NULL ON UPDATE CASCADE,
     Process_Stage VARCHAR(30) NOT NULL,
@@ -153,20 +153,20 @@ CREATE TABLE Production_Log (
 -- 5. Final Quality & Post-Production
 CREATE TABLE Product_Quality_Check (
     Report_ID     VARCHAR(20)  PRIMARY KEY,
-    Batch_No      NUMERIC(10)  REFERENCES Batch(Batch_No) ON DELETE CASCADE ON UPDATE CASCADE,
+    Batch_No      NUMERIC(10)  REFERENCES Batch(Batch_No) ON DELETE RESTRICT ON UPDATE CASCADE,
     Analysis_Date DATE         NOT NULL,
     Analyst_Name  VARCHAR(20)  NOT NULL,
     Sample_Size   NUMERIC(10)  NOT NULL CHECK (Sample_Size > 0),
     Process_State VARCHAR(20)  NOT NULL,
     Test          VARCHAR(20)  NOT NULL,
     Limits        VARCHAR(20)  NOT NULL,
-    Results       VARCHAR(30)  NOT NULL,
+    Results       VARCHAR(30)  NOT NULL CHECK (Results IN ('PASSED', 'FAILED', 'RECALLED')),
     Emp_ID        VARCHAR(20)  REFERENCES Employee_Master(Emp_ID) ON DELETE SET NULL
 );
 
 CREATE TABLE FG_Transaction (
-    Invoice_No NUMERIC(10) NOT NULL REFERENCES Transactions(Invoice_No) ON DELETE CASCADE ON UPDATE CASCADE,
-    Batch_No   NUMERIC(10) NOT NULL REFERENCES Batch(Batch_No) ON DELETE CASCADE ON UPDATE CASCADE,
+    Invoice_No NUMERIC(10) NOT NULL REFERENCES Transactions(Invoice_No) ON DELETE RESTRICT ON UPDATE CASCADE,
+    Batch_No   NUMERIC(10) NOT NULL REFERENCES Batch(Batch_No) ON DELETE RESTRICT ON UPDATE CASCADE,
     Sale_Qty   NUMERIC(10)   NOT NULL CHECK (Sale_Qty > 0),
     Val        NUMERIC(10,2) NOT NULL CHECK (Val > 0),
     CONSTRAINT pk_fg_transaction PRIMARY KEY (Invoice_No, Batch_No)
@@ -174,7 +174,7 @@ CREATE TABLE FG_Transaction (
 
 CREATE TABLE Product_Recall (
     Recall_ID      VARCHAR(20) PRIMARY KEY,
-    Batch_No       NUMERIC(10) NOT NULL REFERENCES Batch(Batch_No) ON DELETE CASCADE ON UPDATE CASCADE,
+    Batch_No       NUMERIC(10) NOT NULL REFERENCES Batch(Batch_No) ON DELETE RESTRICT ON UPDATE CASCADE,
     Date_Initiated DATE NOT NULL,
     Reason         VARCHAR(255) NOT NULL,
     Qty_Recalled   NUMERIC(10) NOT NULL CHECK (Qty_Recalled > 0)
@@ -490,7 +490,7 @@ INSERT INTO Batch (Batch_No, Batch_Size, Mfg_Date, Exp_Date, Product_ID, Stock_Q
 INSERT INTO Material_Dispensing (Batch_No, Item_ID, Quantity_Issued) VALUES
 (5001, 7, 500),  -- Dispensing Sodium Starch Glycolate (Disintegrant)
 (5001, 8, 200),  -- Dispensing Methyl Cellulose (Binder)
-(5001, 15, 50);  -- Dispensing Magnesium Stearate (Lubricant)
+(5001, 15, 50),  -- Dispensing Magnesium Stearate (Lubricant)
 (5001, 1, 2500),
 (5002, 2, 500),
 (5003, 6, 1000),
@@ -628,46 +628,68 @@ INSERT INTO Maintenance_Log (Maintenance_ID, Equipment_ID, Emp_ID, Maintenance_D
 -- when we deduct stock
 
 -- =====================================================================
--- FUNCTION: Automate Warehouse Stock Deduction
--- DESCRIPTION: When a batch takes material, deduct it from the warehouse.
---              If there isn't enough stock, block the transaction.
+-- BUSINESS RULES (triggers)
+-- Every rule below is defined exactly once. 03_fda_compliance_triggers.sql
+-- only adds the equipment-calibration rule; it no longer redefines these.
+--
+-- Batch status model (Batch.UT_Q_A):
+--   UT = under test     (new batch, no QC result yet)
+--   QA = QC passed      (set automatically when a PASSED QC report is saved)
+--   A  = released       (set by a QA user via POST /batches/{id}/qa-release)
+--   R  = rejected       (QC FAILED, or batch recalled)
+--   QU = quarantined
+-- Only status A can be sold.
+--
+-- Seed data above is historical and is inserted before these triggers
+-- exist; the reconciliation step at the end of this file makes the
+-- seeded statuses consistent with their QC results.
 -- =====================================================================
 
+-- ---------------------------------------------------------------------
+-- RULE 1: Deduct raw-material stock when it is dispensed to a batch.
+-- Blocks over-dispensing and dispensing from a lot that does not exist.
+-- ---------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION automate_warehouse_stock()
-RETURNS TRIGGER 
+RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 DECLARE
     v_current_stock NUMERIC(10);
 BEGIN
-    -- 1. Find out how much stock we currently have for this specific item
-    SELECT Stock INTO v_current_stock 
-    FROM Warehouse 
-    WHERE Item_ID = NEW.Item_ID;
+    -- Lock the lot row so two concurrent dispenses cannot both pass the check
+    SELECT Stock INTO v_current_stock
+    FROM Warehouse
+    WHERE Item_ID = NEW.Item_ID
+    FOR UPDATE;
 
-    -- 2. Safety Check: Do we have enough stock to fulfill this request?
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Transaction Blocked: warehouse item % does not exist.', NEW.Item_ID;
+    END IF;
+
     IF v_current_stock < NEW.Quantity_Issued THEN
-        RAISE EXCEPTION 'Transaction Blocked: Not enough stock! Item % only has % units left, but you tried to dispense %.', 
+        RAISE EXCEPTION 'Transaction Blocked: Not enough stock! Item % only has % units left, but you tried to dispense %.',
                         NEW.Item_ID, v_current_stock, NEW.Quantity_Issued;
     END IF;
 
-    -- 3. If we have enough stock, safely deduct it from the Warehouse
     UPDATE Warehouse
     SET Stock = Stock - NEW.Quantity_Issued
     WHERE Item_ID = NEW.Item_ID;
 
-    -- 4. Allow the original INSERT into Material_Dispensing to finish
     RETURN NEW;
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_deduct_stock_on_dispense ON Material_Dispensing;
 CREATE TRIGGER trg_deduct_stock_on_dispense
-AFTER INSERT ON Material_Dispensing
+BEFORE INSERT ON Material_Dispensing
 FOR EACH ROW
 EXECUTE FUNCTION automate_warehouse_stock();
 
+-- ---------------------------------------------------------------------
+-- RULE 2: Dispensing records are immutable.
+-- ---------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION prevent_dispensing_updates()
-RETURNS TRIGGER 
+RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
@@ -675,17 +697,17 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_prevent_dispensing_updates ON Material_Dispensing;
 CREATE TRIGGER trg_prevent_dispensing_updates
 BEFORE UPDATE ON Material_Dispensing
 FOR EACH ROW
 EXECUTE FUNCTION prevent_dispensing_updates();
 
---- This is an example of trigger when
-INSERT INTO Material_Dispensing (Batch_No, Item_ID, Quantity_Issued) VALUES (5001, 2, 999999);
-
-
+-- ---------------------------------------------------------------------
+-- RULE 3: Raw-material QC result drives the lot status.
+-- ---------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION sync_material_qa()
-RETURNS TRIGGER 
+RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
@@ -698,205 +720,206 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_sync_material_qa ON Material_Quality_Check;
 CREATE TRIGGER trg_sync_material_qa
 AFTER INSERT OR UPDATE ON Material_Quality_Check
 FOR EACH ROW
 EXECUTE FUNCTION sync_material_qa();
 
-
---- Trigger-2 :
-
--- =====================================================================
--- FUNCTION: FDA Compliance Enforcer
--- DESCRIPTION: Prevents the sale of any batch in FG_Transaction if it 
---              failed Quality Control or hasn't been tested yet.
--- =====================================================================
-
+-- ---------------------------------------------------------------------
+-- RULE 4: Sale rules (single source of truth for "can this be sold?").
+--   * batch must exist and be released by QA (UT_Q_A = 'A')
+--   * its latest QC report must be PASSED
+--   * the sale date must not be after the expiry date
+--   * enough unsold units must remain (Stock_Qty minus what was sold)
+-- Sales lines are immutable once written.
+-- ---------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enforce_quality_control()
-RETURNS TRIGGER 
+RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_qa_result VARCHAR(30);
+    v_status    VARCHAR(2);
+    v_stock     NUMERIC;
+    v_exp       DATE;
+    v_qc_result VARCHAR(30);
+    v_sold      NUMERIC;
+    v_sale_date DATE;
 BEGIN
-    -- 1. Look up the official lab result for the batch they are trying to sell
-    SELECT Results INTO v_qa_result
-    FROM Product_Quality_Check
-    WHERE Batch_No = NEW.Batch_No;
+    IF TG_OP = 'UPDATE' THEN
+        RAISE EXCEPTION 'Sales lines cannot be edited (invoice %, batch %). Record a return or a new invoice instead.',
+                        OLD.Invoice_No, OLD.Batch_No;
+    END IF;
 
-    -- 2. Safety Rule A: Has it been tested at all?
-    IF v_qa_result IS NULL THEN
+    -- Lock the batch row so concurrent sales cannot oversell it
+    SELECT UT_Q_A, Stock_Qty, Exp_Date INTO v_status, v_stock, v_exp
+    FROM Batch
+    WHERE Batch_No = NEW.Batch_No
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'COMPLIANCE BLOCK: Batch % does not exist.', NEW.Batch_No;
+    END IF;
+
+    -- Latest QC report wins (a batch can be re-tested)
+    SELECT Results INTO v_qc_result
+    FROM Product_Quality_Check
+    WHERE Batch_No = NEW.Batch_No
+    ORDER BY Analysis_Date DESC, Report_ID DESC
+    LIMIT 1;
+
+    IF v_qc_result IS NULL THEN
         RAISE EXCEPTION 'COMPLIANCE BLOCK: Batch % has not been tested by the QC Lab yet. Sale is illegal!', NEW.Batch_No;
     END IF;
 
-    -- 3. Safety Rule B: Did it fail the test?
-    IF v_qa_result = 'FAILED' THEN
-        RAISE EXCEPTION 'SAFETY BLOCK: Batch % FAILED quality control. This batch must be quarantined, not sold!', NEW.Batch_No;
+    IF v_qc_result <> 'PASSED' THEN
+        RAISE EXCEPTION 'SAFETY BLOCK: Batch % has QC result %. This batch must be quarantined, not sold!', NEW.Batch_No, v_qc_result;
     END IF;
 
-    -- 4. If it exists and didn't fail (i.e., 'PASSED'), allow the sale to proceed
+    IF v_status IS DISTINCT FROM 'A' THEN
+        RAISE EXCEPTION 'COMPLIANCE BLOCK: Batch % passed QC but has not been released by QA (status %). Release it first.', NEW.Batch_No, v_status;
+    END IF;
+
+    SELECT Transaction_Date INTO v_sale_date FROM Transactions WHERE Invoice_No = NEW.Invoice_No;
+    IF v_exp IS NOT NULL AND COALESCE(v_sale_date, CURRENT_DATE) > v_exp THEN
+        RAISE EXCEPTION 'SAFETY BLOCK: Batch % expired on % and cannot be sold.', NEW.Batch_No, v_exp;
+    END IF;
+
+    SELECT COALESCE(SUM(Sale_Qty), 0) INTO v_sold FROM FG_Transaction WHERE Batch_No = NEW.Batch_No;
+    IF v_stock - v_sold < NEW.Sale_Qty THEN
+        RAISE EXCEPTION 'STOCK BLOCK: Batch % only has % unsold units, but the sale is for %.', NEW.Batch_No, v_stock - v_sold, NEW.Sale_Qty;
+    END IF;
+
     RETURN NEW;
 END;
 $$;
 
--- Bind the trigger to fire BEFORE the sale is finalized (or updated)
+DROP TRIGGER IF EXISTS trg_prevent_bad_sales ON FG_Transaction;
 CREATE TRIGGER trg_prevent_bad_sales
 BEFORE INSERT OR UPDATE ON FG_Transaction
 FOR EACH ROW
 EXECUTE FUNCTION enforce_quality_control();
 
-
--- Trying to sell Batch 5003 to Invoice 2020
-INSERT INTO FG_Transaction (Invoice_No, Batch_No, Sale_Qty, Val) 
-VALUES (2020, 5003, 1000, 50000.00);
-
--- Trying to sell an unverified Batch 5000
-INSERT INTO FG_Transaction (Invoice_No, Batch_No, Sale_Qty, Val) 
-VALUES (2020, 5000, 1000, 50000.00);
-
--- Selling a safe batch
-INSERT INTO FG_Transaction (Invoice_No, Batch_No, Sale_Qty, Val) 
-VALUES (2020, 5001, 1000, 50000.00);
-
--- =====================================================================
--- FUNCTION: Strict Batch Date Enforcer
--- DESCRIPTION: Prevents setting manufacturing dates in the future, and 
---              ensures a minimum 6-month shelf life.
--- =====================================================================
-
+-- ---------------------------------------------------------------------
+-- RULE 5: Batch dates. No future manufacturing date, minimum 6 months
+-- shelf life. Fires only when a date is written, so stock/status updates
+-- on old batches (recalls, QC sync) are never blocked by it.
+-- ---------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION enforce_batch_dates()
-RETURNS TRIGGER 
+RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
-    -- Rule 1: Prevent "Time Travel" (Manufacturing in the future)
     IF NEW.Mfg_Date > CURRENT_DATE THEN
         RAISE EXCEPTION 'TIME TRAVEL DETECTED: You cannot set a Manufacturing Date (%) in the future!', NEW.Mfg_Date;
     END IF;
 
-    -- Rule 2: Ensure minimum 6-month shelf life
-    -- (We add 6 months to the Mfg_Date and compare it to Exp_Date)
     IF NEW.Exp_Date < (NEW.Mfg_Date + INTERVAL '6 months') THEN
         RAISE EXCEPTION 'QUALITY BLOCK: The Expiry Date (%) must be at least 6 months after the Manufacturing Date (%).', NEW.Exp_Date, NEW.Mfg_Date;
     END IF;
 
-    -- If both rules pass, allow the INSERT or UPDATE to finish
     RETURN NEW;
 END;
 $$;
 
--- Bind the trigger to fire BEFORE BOTH Inserts and Updates!
+DROP TRIGGER IF EXISTS trg_strict_batch_dates ON Batch;
 CREATE TRIGGER trg_strict_batch_dates
-BEFORE INSERT OR UPDATE ON Batch
+BEFORE INSERT OR UPDATE OF Mfg_Date, Exp_Date ON Batch
 FOR EACH ROW
 EXECUTE FUNCTION enforce_batch_dates();
 
-UPDATE Batch  SET Mfg_Date = '2099-01-01' WHERE Batch_No = 5001;
-
-INSERT INTO Batch (Batch_No, Batch_Size, Mfg_Date, Exp_Date, Product_ID, Stock_Qty) 
-VALUES (9999, 10000, '2024-01-01', '2024-02-01', 'PRD001', 10000);
-
-
--- =====================================================================
--- FUNCTION: The Silent Auditor
--- DESCRIPTION: Tracks any modifications or deletions of Lab Results.
--- =====================================================================
+-- ---------------------------------------------------------------------
+-- RULE 6: QC audit trail. Records which application user made the change
+-- (the backend sets app.user per transaction); falls back to the DB role
+-- for changes made directly in psql.
+-- ---------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION track_qc_changes()
-RETURNS TRIGGER 
+RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
+DECLARE
+    v_who VARCHAR(50) := COALESCE(NULLIF(current_setting('app.user', true), ''), CURRENT_USER);
 BEGIN
-    -- SCENARIO A: Someone is trying to UPDATE a lab result
     IF TG_OP = 'UPDATE' THEN
-        -- If the result actually changed, log the evidence!
         IF OLD.Results IS DISTINCT FROM NEW.Results THEN
             INSERT INTO QC_Audit_Log (Report_ID, Action_Type, Old_Result, New_Result, Changed_By)
-            VALUES (OLD.Report_ID, 'UPDATE', OLD.Results, NEW.Results, CURRENT_USER);
+            VALUES (OLD.Report_ID, 'UPDATE', OLD.Results, NEW.Results, v_who);
         END IF;
         RETURN NEW;
-
-    -- SCENARIO B: Someone is trying to totally DELETE a lab record
     ELSIF TG_OP = 'DELETE' THEN
         INSERT INTO QC_Audit_Log (Report_ID, Action_Type, Old_Result, New_Result, Changed_By)
-        VALUES (OLD.Report_ID, 'DELETE', OLD.Results, 'RECORD DESTROYED', CURRENT_USER);
+        VALUES (OLD.Report_ID, 'DELETE', OLD.Results, 'RECORD DESTROYED', v_who);
         RETURN OLD;
     END IF;
+    RETURN NULL;
 END;
 $$;
 
--- Bind the trigger to listen AFTER someone touches the QC table
-
+-- ---------------------------------------------------------------------
+-- RULE 7: Finished-goods QC result drives the batch status.
+--   PASSED -> QA (waiting for QA release), FAILED / RECALLED -> R.
+-- A batch that is already released (A) or rejected (R) is not moved
+-- back to QA by a later PASSED report.
+-- ---------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION sync_product_qa()
-RETURNS TRIGGER 
+RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
     IF NEW.Results = 'PASSED' THEN
-        UPDATE Batch SET UT_Q_A = 'QA' WHERE Batch_No = NEW.Batch_No;
-    ELSIF NEW.Results = 'FAILED' THEN
+        UPDATE Batch SET UT_Q_A = 'QA' WHERE Batch_No = NEW.Batch_No AND UT_Q_A IN ('UT', 'QU');
+    ELSIF NEW.Results IN ('FAILED', 'RECALLED') THEN
         UPDATE Batch SET UT_Q_A = 'R' WHERE Batch_No = NEW.Batch_No;
     END IF;
     RETURN NEW;
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_sync_product_qa ON Product_Quality_Check;
 CREATE TRIGGER trg_sync_product_qa
 AFTER INSERT OR UPDATE ON Product_Quality_Check
 FOR EACH ROW
 EXECUTE FUNCTION sync_product_qa();
+
+DROP TRIGGER IF EXISTS trg_audit_qc_changes ON Product_Quality_Check;
 CREATE TRIGGER trg_audit_qc_changes
 AFTER UPDATE OR DELETE ON Product_Quality_Check
 FOR EACH ROW
 EXECUTE FUNCTION track_qc_changes();
 
-
-UPDATE Product_Quality_Check SET Results = 'PASSED' WHERE Report_ID = 'PQC003';
-
-DELETE FROM Product_Quality_Check WHERE Report_ID = 'PQC005';
-
-SELECT * FROM QC_Audit_Log;
-
-
-
 -- =====================================================================
 -- VIEW: FDA End-to-End Batch Traceability
--- DESCRIPTION: A complete lifecycle map of every batch, showing its 
---              ingredients, QC status, and market sales.
+-- QC status is the batch's LATEST report (one row per batch).
 -- =====================================================================
-
 CREATE OR REPLACE VIEW v_fda_batch_traceability AS
-SELECT 
+SELECT
     B.Batch_No,
     PM.Product_Name,
     B.Mfg_Date,
     B.Exp_Date,
     COALESCE(QC.Results, 'UNTESTED') AS QC_Status,
-    STRING_AGG(DISTINCT MM.Material_Name, ', ') AS Raw_Materials_Used,
-    COALESCE(SUM(FGT.Sale_Qty), 0) AS Total_Sold_To_Market
+    (SELECT STRING_AGG(DISTINCT MM.Material_Name, ', ')
+       FROM Material_Dispensing MD
+       JOIN Warehouse W ON MD.Item_ID = W.Item_ID
+       JOIN Material_Master MM ON W.Material_ID = MM.Material_ID
+      WHERE MD.Batch_No = B.Batch_No) AS Raw_Materials_Used,
+    (SELECT COALESCE(SUM(FGT.Sale_Qty), 0)
+       FROM FG_Transaction FGT
+      WHERE FGT.Batch_No = B.Batch_No) AS Total_Sold_To_Market
 FROM Batch B
 JOIN Product_Master PM ON B.Product_ID = PM.Product_ID
-LEFT JOIN Product_Quality_Check QC ON B.Batch_No = QC.Batch_No
-LEFT JOIN Material_Dispensing MD ON B.Batch_No = MD.Batch_No
-LEFT JOIN Warehouse W ON MD.Item_ID = W.Item_ID
-LEFT JOIN Material_Master MM ON W.Material_ID = MM.Material_ID
-LEFT JOIN FG_Transaction FGT ON B.Batch_No = FGT.Batch_No
-GROUP BY 
-    B.Batch_No, 
-    PM.Product_Name, 
-    B.Mfg_Date, 
-    B.Exp_Date, 
-    QC.Results;
-
-SELECT * FROM v_fda_batch_traceability;
+LEFT JOIN LATERAL (
+    SELECT Results FROM Product_Quality_Check Q
+    WHERE Q.Batch_No = B.Batch_No
+    ORDER BY Q.Analysis_Date DESC, Q.Report_ID DESC
+    LIMIT 1
+) QC ON TRUE;
 
 -- =====================================================================
 -- VIEW: Procurement Dashboard (Low Stock Alert)
--- DESCRIPTION: Instantly shows the purchasing team exactly which 
---              materials have dropped below their safe reorder limit.
 -- =====================================================================
-
 CREATE OR REPLACE VIEW v_inventory_shortage AS
-SELECT 
+SELECT
     w.Item_ID,
     m.Material_Name,
     m.Material_Type,
@@ -907,123 +930,122 @@ FROM Warehouse w
 JOIN Material_Master m ON w.Material_ID = m.Material_ID
 WHERE w.Stock <= m.Reorder_Level;
 
-SELECT * FROM v_inventory_shortage;
-
-
 -- =====================================================================
 -- VIEW: Expiry Risk & Inventory Liability Dashboard
--- DESCRIPTION: Tracks unsold finished goods, calculates days until 
---              expiry, and flags high-risk inventory using status codes.
+-- Batch.Stock_Qty is the good quantity produced; unsold = Stock_Qty - sold.
+-- Rejected/recalled batches (R) are not sellable inventory, so excluded.
 -- =====================================================================
-
 CREATE OR REPLACE VIEW v_inventory_expiry_risk AS
-SELECT 
+SELECT
     B.Batch_No,
     PM.Product_Name,
     B.Exp_Date,
     (B.Exp_Date - CURRENT_DATE) AS Days_Remaining,
-    
-    -- Professional Status Codes
-    CASE 
+    CASE
         WHEN (B.Exp_Date - CURRENT_DATE) < 0 THEN 'EXPIRED - DO NOT SELL'
         WHEN (B.Exp_Date - CURRENT_DATE) <= 30 THEN 'CRITICAL - UNDER 30 DAYS'
         WHEN (B.Exp_Date - CURRENT_DATE) <= 90 THEN 'WARNING - UNDER 90 DAYS'
         ELSE 'SAFE'
     END AS Risk_Status,
-    
     B.Stock_Qty AS Manufactured_Qty,
     COALESCE(SUM(FGT.Sale_Qty), 0) AS Total_Sold_Qty,
-    
-    -- Calculate exactly how many units are sitting unsold on the shelf
     (B.Stock_Qty - COALESCE(SUM(FGT.Sale_Qty), 0)) AS Unsold_Inventory
-
 FROM Batch B
 JOIN Product_Master PM ON B.Product_ID = PM.Product_ID
 LEFT JOIN FG_Transaction FGT ON B.Batch_No = FGT.Batch_No
-
-GROUP BY 
-    B.Batch_No, 
-    PM.Product_Name, 
-    B.Exp_Date, 
+WHERE B.UT_Q_A <> 'R'
+GROUP BY
+    B.Batch_No,
+    PM.Product_Name,
+    B.Exp_Date,
     B.Stock_Qty
-
--- ONLY show batches where we still have unsold inventory
 HAVING (B.Stock_Qty - COALESCE(SUM(FGT.Sale_Qty), 0)) > 0
-
--- Sort the most dangerous (expiring soonest) to the top
 ORDER BY Days_Remaining ASC;
 
-SELECT * from v_inventory_expiry_risk;
-
--- 1. Test "CRITICAL" (Set Expiry to 15 days from today)
-UPDATE Batch 
-SET Exp_Date = CURRENT_DATE + INTERVAL '15 days' 
-WHERE Batch_No = 5001;
-
--- 2. Test "WARNING" (Set Expiry to 60 days from today)
-UPDATE Batch 
-SET Exp_Date = CURRENT_DATE + INTERVAL '60 days' 
-WHERE Batch_No = 5002;
-
--- 3. Test "SAFE" (Set Expiry to 1 year from today)
-UPDATE Batch 
-SET Exp_Date = CURRENT_DATE + INTERVAL '1 year' 
-WHERE Batch_No = 5004;
-
-
 -- =====================================================================
--- PROCEDURE: Execute Emergency Product Recall (Tailored)
--- DESCRIPTION: Integrates exactly with the user's Product_Recall table,
---              enforcing all custom constraints and VARCHAR keys.
+-- PROCEDURE: Execute Emergency Product Recall
+-- Logs the recall, zeroes warehouse stock, marks the batch rejected (R),
+-- flags its QC reports as RECALLED and its serial numbers as RECALLED
+-- (so the public tracking page shows "Recalled"). All in one transaction.
 -- =====================================================================
-
 CREATE OR REPLACE PROCEDURE execute_product_recall(
-    p_recall_id VARCHAR(20),  -- Added to satisfy your Primary Key
+    p_recall_id VARCHAR(20),
     p_batch_no NUMERIC,
-    p_reason VARCHAR(255)     -- Matched to your 255 character limit
+    p_reason VARCHAR(255)
 )
 LANGUAGE plpgsql
 AS $$
 DECLARE
     v_unsold_qty NUMERIC;
 BEGIN
-    -- 1. Find out exactly how many units are currently in the warehouse
-    SELECT Stock_Qty INTO v_unsold_qty 
-    FROM Batch 
-    WHERE Batch_No = p_batch_no;
+    SELECT Stock_Qty INTO v_unsold_qty
+    FROM Batch
+    WHERE Batch_No = p_batch_no
+    FOR UPDATE;
 
-    -- Safety Check A: Does this batch exist?
-    IF v_unsold_qty IS NULL THEN
+    IF NOT FOUND THEN
         RAISE EXCEPTION 'RECALL FAILED: Batch % does not exist in the system.', p_batch_no;
     END IF;
 
-    -- Safety Check B: Satisfy your CHECK (Qty_Recalled > 0) constraint
     IF v_unsold_qty <= 0 THEN
-         RAISE EXCEPTION 'RECALL FAILED: Batch % has 0 stock in the warehouse. Nothing left to quarantine!', p_batch_no;
+         RAISE EXCEPTION 'RECALL FAILED: Batch % has 0 stock in the warehouse (already recalled?). Nothing left to quarantine!', p_batch_no;
     END IF;
 
-    -- 2. Log the event into YOUR exact table
     INSERT INTO Product_Recall (Recall_ID, Batch_No, Date_Initiated, Reason, Qty_Recalled)
     VALUES (p_recall_id, p_batch_no, CURRENT_DATE, p_reason, v_unsold_qty);
 
-    -- 3. Zero out the warehouse stock
-    UPDATE Batch 
-    SET Stock_Qty = 0 
+    UPDATE Batch
+    SET Stock_Qty = 0,
+        UT_Q_A    = 'R'
     WHERE Batch_No = p_batch_no;
 
-    -- 4. Overwrite the Quality Control lab result to quarantine the batch
-    UPDATE Product_Quality_Check 
-    SET Results = 'RECALLED' 
+    UPDATE Product_Quality_Check
+    SET Results = 'RECALLED'
     WHERE Batch_No = p_batch_no;
 
+    -- Product_Serialization is created by 06_serialization_and_tracking.sql
+    IF to_regclass('product_serialization') IS NOT NULL THEN
+        EXECUTE 'UPDATE product_serialization SET status = ''RECALLED'' WHERE batch_no = $1'
+        USING p_batch_no;
+    END IF;
 END;
 $$;
 
+-- =====================================================================
+-- SEED RECONCILIATION
+-- The historical seed rows above were inserted before the triggers
+-- existed. Make every batch status agree with its latest QC result:
+--   latest PASSED          -> A  (historical batches were already released)
+--   latest FAILED/RECALLED -> R
+--   no QC report           -> UT
+-- =====================================================================
+UPDATE Batch B
+SET UT_Q_A = CASE
+                 WHEN L.Results = 'PASSED' THEN 'A'
+                 WHEN L.Results IN ('FAILED', 'RECALLED') THEN 'R'
+                 ELSE 'UT'
+             END
+FROM Batch B2
+LEFT JOIN LATERAL (
+    SELECT Results FROM Product_Quality_Check Q
+    WHERE Q.Batch_No = B2.Batch_No
+    ORDER BY Q.Analysis_Date DESC, Q.Report_ID DESC
+    LIMIT 1
+) L ON TRUE
+WHERE B.Batch_No = B2.Batch_No;
+
+-- Demo data for the expiry dashboard: give three batches expiry dates
+-- relative to today so CRITICAL / WARNING / SAFE rows always exist.
+UPDATE Batch SET Exp_Date = CURRENT_DATE + INTERVAL '15 days' WHERE Batch_No = 5001;
+UPDATE Batch SET Exp_Date = CURRENT_DATE + INTERVAL '60 days' WHERE Batch_No = 5002;
+UPDATE Batch SET Exp_Date = CURRENT_DATE + INTERVAL '1 year'  WHERE Batch_No = 5004;
+
+-- Demo recall (a real seed row, not an error demo)
 CALL execute_product_recall(
-    'REC-5004-A', 
-    5004, 
+    'REC-5004-A',
+    5004,
     'CRITICAL: Stability test failed at 6 months. Active ingredient degraded.'
 );
 
-SELECT * FROM Product_Recall;
-
+-- Statements that are SUPPOSED to fail (rule demonstrations) live in
+-- db/demo/rule_violations_demo.sql so this file loads with zero errors.

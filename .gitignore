@@ -20,3 +20,15 @@ target/
 apache-maven-3.9.6/
 maven.zip
 PharmaChain-Engineering-Guide-LaTeX-Source.zip
+
+# Frontend build output / deps
+frontend/node_modules/
+frontend/dist/
+
+# Local Maven download made by start_backend.ps1
+apache-maven-*/
+maven.zip
+
+# Generated reports / logs
+test_logs.txt
+*.tex.zip

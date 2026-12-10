@@ -40,15 +40,18 @@ COPY --from=build /build/target/pharmachain-backend-*.jar app.jar
 RUN chown spring:spring app.jar
 USER spring:spring
 
-EXPOSE 8080
+# The app listens on $PORT (application.yml: server.port=${PORT:8081}). 8081 is the default;
+# Render overrides PORT at runtime and the health check below follows it.
+ENV PORT=8081
+EXPOSE 8081
 
 # Real HTTP health check against Actuator's /actuator/health, sent by hand over bash's
 # /dev/tcp pseudo-device rather than via curl/wget - the noble-based JRE image doesn't ship
 # either of those by default, and installing one just for this felt like the wrong trade-off.
-# Checks the response body for a literal "UP" status rather than just "is port 8080 open".
+# Checks the response body for a literal "UP" status rather than just "is the port open".
 HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
     CMD bash -c '\
-        exec 3<>/dev/tcp/127.0.0.1/8080 && \
+        exec 3<>/dev/tcp/127.0.0.1/${PORT:-8081} && \
         printf "GET /actuator/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3 && \
         grep -q "\"status\":\"UP\"" <&3' || exit 1
 

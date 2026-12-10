@@ -172,11 +172,23 @@ erDiagram
 ```
 
 ### 🛑 FDA Compliance Database Triggers
-1. `trg_deduct_stock_on_dispense`: **BEFORE INSERT** on `Material_Dispensing`. Atomically subtracts stock; raises an exception if stock goes negative.
-2. `trg_prevent_sale_without_qc`: **BEFORE INSERT** on `FG_Transactions`. Raises an exception if batch QC status is not 'PASS'.
-3. `trg_prevent_future_mfg_date`: **BEFORE INSERT/UPDATE** on `Batch_Master`. Ensures no future manufacturing dates.
-4. `trg_set_expiry_date`: **BEFORE INSERT** on `Batch_Master`. Auto-calculates `Expiry_Date` based on product shelf life.
-5. `trg_material_qc_auto_update`: **AFTER INSERT** on `QC_Report`. Updates Warehouse lot status to APPROVED/REJECTED based on material tests.
+Every rule is defined **once** (in `db/01_schema_and_data.sql`, plus the calibration rule in `db/03_fda_compliance_triggers.sql`).
+
+| Trigger | Table | What it enforces |
+|---|---|---|
+| `trg_deduct_stock_on_dispense` | `Material_Dispensing` (BEFORE INSERT) | Locks the lot, blocks over-dispensing and unknown lots, deducts stock |
+| `trg_prevent_dispensing_updates` | `Material_Dispensing` (BEFORE UPDATE) | Dispensing records are immutable |
+| `trg_sync_material_qa` | `Material_Quality_Check` (AFTER INSERT/UPDATE) | PASSED → lot `QA`, FAILED → lot `R` |
+| `trg_sync_product_qa` | `Product_Quality_Check` (AFTER INSERT/UPDATE) | PASSED → batch `QA` (awaiting release), FAILED/RECALLED → `R` |
+| `trg_prevent_bad_sales` | `FG_Transaction` (BEFORE INSERT/UPDATE) | Sale only if latest QC = PASSED **and** batch released (`A`), not expired, enough unsold units; sales lines immutable |
+| `trg_strict_batch_dates` | `Batch` (BEFORE INSERT / UPDATE OF dates) | No future Mfg date; Exp ≥ Mfg + 6 months |
+| `trg_audit_qc_changes` | `Product_Quality_Check` (AFTER UPDATE/DELETE) | Writes `QC_Audit_Log` with the **app user** who made the change |
+| `trg_prevent_uncalibrated_equipment` | `Production_Log` (BEFORE INSERT/UPDATE) | Equipment must be in calibration at the step's `Start_Time` |
+| `trg_audit_ledger_append_only` | `audit_ledger` | The hash-chained ledger cannot be edited, deleted or truncated |
+
+**Batch status (`Batch.UT_Q_A`):** `UT` under test → `QA` QC passed → `A` released by QA (`POST /api/v1/batches/{id}/qa-release`, role `QUALITY_ASSURANCE` or `ADMIN`) → sellable. `R` = rejected/recalled, `QU` = quarantined.
+
+GMP records (QC reports, dispensing, production logs, sales, recalls, serials) use `ON DELETE RESTRICT`, so deleting a batch can never silently erase them.
 
 ---
 
@@ -289,39 +301,66 @@ flowchart TD
 ### 1. Prerequisites
 - **Java 21** & **Maven 3.9+**
 - **Docker** (to run the database)
-- **Node.js** (to run the frontend)
-- A Groq API Key (for the AI to work)
+- **Node.js 20+** (to run the frontend)
+- A Groq API Key (only for the AI Copilot)
 
-### 2. Start the Database
-Use Docker Compose to spin up the PostgreSQL database (which includes the `pgvector` extension for our AI).
+### 2. Create your `.env`
 ```bash
-docker compose up -d
-```
-Load the schema and seed data:
-```bash
-psql -h localhost -U postgres -d pharmachain -f db/01_schema_and_data.sql
-psql -h localhost -U postgres -d pharmachain -f db/02_security_schema.sql
-psql -h localhost -U postgres -d pharmachain -f db/03_staff_expansion.sql
+cp .env.example .env
+# then put a real secret in .env (the backend refuses to start without JWT_SECRET):
+openssl rand -base64 48
 ```
 
-### 3. Start the Backend
-Set your AI API Key and start Spring Boot:
+### 3. Start the Database
+`docker compose` mounts `db/` into Postgres, so on the **first** start it loads all 8 scripts automatically (in order, stopping on any error).
 ```bash
-export GROQ_API_KEY="your_api_key_here"
-mvn spring-boot:run
+docker compose up -d postgres
 ```
-*(Windows users can simply run `.\start_backend.ps1`)*
+Using your own Postgres instead? Load everything with one command:
+```bash
+./db/setup.sh                                   # or: DATABASE_URL="postgresql://user:pass@host:5432/pharmachain" ./db/setup.sh
+```
+Optional checks:
+```bash
+psql -h localhost -U postgres -d pharmachain -v ON_ERROR_STOP=1 -f db/demo/verify_business_rules.sql   # 13 assertions
+psql -h localhost -U postgres -d pharmachain -f db/demo/rule_violations_demo.sql                        # viva demo: every rule blocking a bad action
+```
+To wipe and reload the Docker database: `docker compose down -v && docker compose up -d postgres`.
 
-The backend API will run on `http://localhost:8081`. 
+### 4. Start the Backend
+```bash
+mvn spring-boot:run          # reads .env automatically (spring-dotenv)
+```
+*(Windows users can run `.\start_backend.ps1` after creating `.env`.)*
 
-### 4. Start the Frontend
-In a new terminal window, navigate to the frontend folder and start the React app:
+The backend API runs on `http://localhost:8081` (Swagger: `http://localhost:8081/swagger-ui.html`).
+Or run everything in Docker: `docker compose up -d --build`.
+
+### 5. Start the Frontend
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
-Your user interface is now live at `http://localhost:5173`!
+The UI is live at `http://localhost:5173`. Quality checks: `npm run lint` and `npm run build`.
+
+### Configuration reference
+| Variable | Default | Purpose |
+|---|---|---|
+| `JWT_SECRET` | **required** | JWT signing key (32+ chars) |
+| `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` | `localhost` / `5432` / `pharmachain` / `postgres` / `postgres` | Database |
+| `PORT` | `8081` | Backend HTTP port (Render sets it automatically) |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:3000` | Browser origins allowed to call the API |
+| `SWAGGER_ENABLED` | `true` | Set `false` in production |
+| `PGVECTOR_INIT_SCHEMA` | `true` | Creates the `compliance_docs` vector table on startup (needs pgvector) |
+| `DEFAULT_FACILITY_ID` | `FAC001` | Facility used when a new batch/purchase does not name one |
+| `GROQ_API_KEY` | empty | AI Copilot |
+
+### Deploying to Render
+`render.yaml` creates the database, backend and frontend. Render's database starts **empty** - load it once from your machine with the *External Database URL* from the Render dashboard:
+```bash
+DATABASE_URL="<External Database URL>" ./db/setup.sh
+```
 
 ---
 
@@ -336,6 +375,8 @@ Use these accounts to log into the system and explore different roles:
 | `wh.manager` | `Wh@12345` | **WAREHOUSE_MANAGER** | Manages inventory and dispenses materials. |
 | `sales.rep` | `Sales@123` | **SALES** | Records sales to hospitals and distributors. |
 | `auditor` | `Audit@123` | **AUDITOR** | Strictly Read-Only access. |
+| `qa.manager` | `Qa@12345` | **QUALITY_ASSURANCE** | Releases QC-passed batches for sale (with e-signature). |
+| `prod.supervisor` | `Prod@123` | **PRODUCTION_SUPERVISOR** | Creates/edits batches, dispenses, generates serial numbers. |
 
 ---
 

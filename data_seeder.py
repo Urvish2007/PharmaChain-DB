@@ -1,3 +1,4 @@
+import os
 import psycopg2
 import random
 from faker import Faker
@@ -6,11 +7,13 @@ from datetime import timedelta, date, datetime
 fake = Faker()
 
 # Connect to PostgreSQL
+# Same env vars as the backend (.env / application.yml) - no hard-coded password
 conn = psycopg2.connect(
-    host="localhost",
-    database="pharmachain",
-    user="postgres",
-    password="1234"
+    host=os.getenv("DB_HOST", "localhost"),
+    port=int(os.getenv("DB_PORT", "5432")),
+    database=os.getenv("DB_NAME", "pharmachain"),
+    user=os.getenv("DB_USER", "postgres"),
+    password=os.getenv("DB_PASSWORD", "postgres"),
 )
 conn.autocommit = False
 cursor = conn.cursor()

@@ -15,15 +15,18 @@ services:
       - "${DB_PORT:-5432}:5432"
     volumes:
       - pharmachain-data:/var/lib/postgresql/data
+      # On the FIRST start (empty data volume) Postgres runs every *.sql in this folder in
+      # alphabetical order: 01, 02, 03_1000, 03_fda, 03_staff, 04, 05, 06 - verified to load
+      # with zero errors in that order. To reload from scratch: docker compose down -v
+      - ./db:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-pharmachain}"]
       interval: 5s
       timeout: 5s
       retries: 10
 
-  # The app itself. Doesn't run the DB schema scripts for you - load db/01_schema_and_data.sql
-  # and db/02_security_schema.sql against the `postgres` service the same way the README's
-  # local-dev instructions describe, just pointed at this container instead.
+  # The app itself. The database schema + seed data are loaded by the postgres service above
+  # (./db mounted into docker-entrypoint-initdb.d).
   app:
     build:
       context: .
@@ -39,7 +42,9 @@ services:
       DB_NAME: ${DB_NAME:-pharmachain}
       DB_USER: ${DB_USER:-postgres}
       DB_PASSWORD: ${DB_PASSWORD:-postgres}
-      JWT_SECRET: ${JWT_SECRET:-this-is-a-local-development-only-secret-change-it-before-deploying}
+      # Required - set it in .env (cp .env.example .env). No public fallback on purpose.
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env (generate one with openssl rand -base64 48)}"
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       # Assumes Ollama runs on your HOST machine (the default local-dev setup - see README),
       # not in a container. host.docker.internal reaches the host from inside a container;
@@ -51,7 +56,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
-      - "${APP_PORT:-8081}:8080"
+      - "${APP_PORT:-8081}:8081"
 
   # Optional - containerizes Ollama instead of requiring a host install. Off by default; opt in
   # with `docker compose --profile with-ai up`. After it's up for the first time, pull the

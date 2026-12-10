@@ -80,6 +80,7 @@ class BusinessRuleIntegrationTest {
 
     @DynamicPropertySource
     static void datasourceProperties(DynamicPropertyRegistry registry) {
+        POSTGRES.start(); // PER_CLASS: Spring builds the context before @Container would start it
         // app.jwt.secret has no default (by design) - tests supply their own throwaway key
         registry.add("app.jwt.secret", () -> "integration-test-only-secret-0123456789-abcdefghijklmnop");
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);

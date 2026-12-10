@@ -63,7 +63,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Load all scripts in order
-        run: ./db/setup.sh
+        run: bash db/setup.sh
 
       - name: Verify business rules (13 assertions)
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/demo/verify_business_rules.sql

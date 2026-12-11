@@ -18,6 +18,7 @@ const StaffDirectory = lazy(() => import('./pages/StaffDirectory'));
 const AuditLedger = lazy(() => import('./pages/AuditLedger'));
 const IotDashboard = lazy(() => import('./pages/IotDashboard'));
 const PublicTracking = lazy(() => import('./pages/PublicTracking'));
+const Landing = lazy(() => import('./pages/Landing'));
 const AmbientBackground = lazy(() => import('./components/3d/AmbientBackground'));
 
 function PageFallback() {
@@ -36,6 +37,7 @@ function App() {
           <Suspense fallback={<PageFallback />}>
           <Routes>
             {/* Public Routes */}
+            <Route path="/" element={<Landing />} />
             <Route path="/tracking" element={<PublicTracking />} />
 
             {/* Auth Routes */}
@@ -45,7 +47,7 @@ function App() {
 
             {/* Protected Main Routes */}
             <Route element={<MainLayout />}>
-            <Route path="/" element={<Navigate to="/dashboard/inventory" replace />} />
+            <Route path="/dashboard" element={<Navigate to="/dashboard/inventory" replace />} />
             <Route path="/dashboard/inventory" element={<InventoryDashboard />} />
             <Route path="/dashboard/expiry" element={<ExpiryDashboard />} />
             <Route path="/dashboard/traceability" element={<TraceabilityDashboard />} />

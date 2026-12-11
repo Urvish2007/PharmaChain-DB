@@ -24,19 +24,19 @@ public class DashboardAiTools {
 
     private final DashboardService dashboardService;
 
-    @Tool(description = "Get every raw material whose warehouse stock has dropped to or below "
+    @Tool(resultConverter = CompactResultConverter.class, description = "Get every raw material whose warehouse stock has dropped to or below "
             + "its configured reorder level, i.e. what needs to be reordered right now")
     public List<InventoryShortageRow> getInventoryShortage() {
         return dashboardService.inventoryShortage();
     }
 
-    @Tool(description = "Get every unsold finished-goods batch along with how many days remain "
+    @Tool(resultConverter = CompactResultConverter.class, description = "Get every unsold finished-goods batch along with how many days remain "
             + "until it expires, i.e. what's at risk of expiring before it's sold")
     public List<ExpiryRiskRow> getExpiryRisk() {
         return dashboardService.expiryRisk();
     }
 
-    @Tool(description = "Get the full traceability record for one production batch: product, "
+    @Tool(resultConverter = CompactResultConverter.class, description = "Get the full traceability record for one production batch: product, "
             + "manufacturing/expiry dates, QC status, raw materials used, and units sold so far")
     public List<TraceabilityRow> getBatchTraceability(
             @ToolParam(description = "The batch number to trace, e.g. 5001") Long batchNo) {

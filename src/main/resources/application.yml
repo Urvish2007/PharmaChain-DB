@@ -48,12 +48,14 @@ spring:
   # container alike).
   ai:
     openai:
-      api-key: ${GROQ_API_KEY:}
+      # Placeholder default so the app still starts without a key; only /api/v1/ai/** needs a real one.
+      api-key: ${GROQ_API_KEY:not-configured}
       base-url: https://api.groq.com/openai
       chat:
         options:
-          model: "openai/gpt-oss-20b"
-          temperature: 0.3
+          # Override with GROQ_MODEL in .env, e.g. openai/gpt-oss-120b for stronger answers.
+          model: ${GROQ_MODEL:openai/gpt-oss-20b}
+          temperature: 0.2
 
     # Ollama is used ONLY for embeddings here (see AiConfig - the chat client is wired
     # explicitly to OpenAiChatModel, so having both providers on the classpath is fine).

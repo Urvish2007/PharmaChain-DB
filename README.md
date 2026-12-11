@@ -206,16 +206,20 @@ flowchart TD
         Groq -->|Needs Compliance Info| RAG{RAG Pathway}
     end
     
-    subgraph Live_Data [PostgreSQL Live Data Tools]
-        ToolCalling -->|"@Tool"| Inv(getInventoryShortage)
-        ToolCalling -->|"@Tool"| Exp(getExpiryRisk)
-        ToolCalling -->|"@Tool"| Trace(getBatchTraceability)
-        
-        Inv --> V_Inv[(v_inventory_shortage view)]
-        Exp --> V_Exp[(v_expiry_risk view)]
-        Trace --> V_Trace[(v_batch_traceability view)]
+    subgraph Live_Data [PostgreSQL Live Data Tools - read-only, chosen per question]
+        ToolCalling -->|always| Core(CoreDataTools<br>overview, medicines, batches, full batch history)
+        ToolCalling -->|QC / recall / audit| QA(QualityAuditTools)
+        ToolCalling -->|materials / stock / equipment| Sup(SupplyChainTools + DashboardAiTools)
+        ToolCalling -->|sales / customers| Sales(SalesTools)
+        ToolCalling -->|ADMIN, AUDITOR, QA only| SQL(ReadOnlySqlTool<br>guarded SELECT)
+
+        Core --> DB[(pharma_manufacturing<br>all tables except app_user)]
+        QA --> DB
+        Sup --> DB
+        Sales --> DB
+        SQL --> DB
     end
-    
+
     subgraph Compliance_RAG [Compliance Document RAG]
         RAG --> Embed[Ollama Embeddings]
         Embed --> PGV[(pgvector<br>FDA Guidelines PDF Chunks)]
@@ -226,14 +230,15 @@ flowchart TD
         Web --> Internet((Live Web/FDA.gov))
     end
     
-    V_Inv --> Synthesis
-    V_Exp --> Synthesis
-    V_Trace --> Synthesis
+    DB --> Synthesis
     PGV --> Synthesis
     Internet --> Synthesis
     
     Synthesis[Groq LLM Context Synthesis] --> Response([Formatted Markdown Response<br>with Tables & Citations])
 ```
+
+Full tool list, token-budget design and the safety rules of the custom-query tool:
+[docs/AI-COPILOT.md](docs/AI-COPILOT.md).
 
 ---
 
@@ -342,7 +347,7 @@ cd frontend
 npm ci
 npm run dev
 ```
-The UI is live at `http://localhost:5173`. Quality checks: `npm run lint` and `npm run build`.
+The UI is live at `http://localhost:5173` (landing page at `/`, sign in at `/login`, public medicine check at `/tracking`). UI notes: `docs/UI-REDESIGN.md`. Quality checks: `npm run lint` and `npm run build`.
 
 ### Configuration reference
 | Variable | Default | Purpose |

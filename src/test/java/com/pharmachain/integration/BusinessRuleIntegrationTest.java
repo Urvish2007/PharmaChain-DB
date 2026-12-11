@@ -1,6 +1,12 @@
 package com.pharmachain.integration;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.pharmachain.ai.CoreDataTools;
+import com.pharmachain.ai.QualityAuditTools;
+import com.pharmachain.ai.ReadOnlySqlTool;
+import com.pharmachain.ai.SalesTools;
+import com.pharmachain.ai.StaffTools;
+import com.pharmachain.ai.SupplyChainTools;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -9,6 +15,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -20,7 +29,9 @@ import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
 import java.util.List;
+import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -515,5 +526,95 @@ class BusinessRuleIntegrationTest {
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.isValid").value(true));
+    }
+
+    // ------------------------------------------------------------------ AI copilot data tools
+    // Every query the copilot can run is executed here against the real shipped schema, so a
+    // renamed column or a broken join fails CI instead of failing silently inside a chat answer.
+
+    @Autowired
+    private CoreDataTools coreDataTools;
+    @Autowired
+    private QualityAuditTools qualityAuditTools;
+    @Autowired
+    private SupplyChainTools supplyChainTools;
+    @Autowired
+    private SalesTools salesTools;
+    @Autowired
+    private StaffTools staffTools;
+    @Autowired
+    private ReadOnlySqlTool readOnlySqlTool;
+
+    private void signInAs(String role) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "copilot-test", "n/a", List.of(new SimpleGrantedAuthority("ROLE_" + role))));
+    }
+
+    @Test
+    void copilotCoreToolsReadTheWholeCatalogue() {
+        Map<String, Object> overview = coreDataTools.getDatabaseOverview();
+        assertThat(overview).containsKeys("counts", "batchesByStatus", "expiry", "productsByType");
+
+        assertThat(coreDataTools.searchMedicines(null, null, 200)).hasSizeGreaterThanOrEqualTo(20);
+        assertThat(coreDataTools.searchMedicines("omepra", "Capsule", 5)).isNotEmpty();
+
+        Map<String, Object> medicine = coreDataTools.getMedicineDetails("PRD001");
+        assertThat(medicine).containsKeys("product", "formula", "batches", "salesByCustomer", "recalls");
+        assertThat(coreDataTools.getMedicineDetails("no-such-medicine-xyz")).containsKey("error");
+
+        assertThat(coreDataTools.searchBatches("A", null, null, false, 3650, 10)).isNotNull();
+        assertThat(coreDataTools.searchBatches(null, "para", "FAC001", null, null, null)).isNotNull();
+
+        Map<String, Object> history = coreDataTools.getBatchFullHistory(5001L);
+        assertThat(history).containsKeys("batch", "qualityChecks", "materialsDispensed", "productionSteps",
+                "sales", "recalls", "serialNumbers", "auditLedger");
+        assertThat(coreDataTools.getBatchFullHistory(99999999L)).containsKey("error");
+    }
+
+    @Test
+    void copilotDomainToolsRunWithoutErrors() {
+        assertThat(qualityAuditTools.getQualityChecks(null, "PASSED", null, null, 5)).isNotEmpty();
+        assertThat(qualityAuditTools.getQualityChecks("material", null, null, null, 5)).isNotNull();
+        assertThat(qualityAuditTools.getRecalls(null)).isNotNull();
+        assertThat(qualityAuditTools.getSerialNumbers(null, 5001L)).isNotNull();
+        assertThat(qualityAuditTools.getSerialNumbers("NO-SUCH-SERIAL", null)).isEmpty();
+        assertThat(qualityAuditTools.getAuditTrail(null, null, null, 5)).containsKeys("ledger", "qcResultChanges");
+
+        assertThat(supplyChainTools.searchMaterials(null, 5)).isNotEmpty();
+        assertThat(supplyChainTools.getWarehouseStock(null, null, true, 5)).isNotNull();
+        assertThat(supplyChainTools.getFacilitiesAndTransfers()).containsKeys("facilities", "recentTransfers");
+        assertThat(supplyChainTools.getEquipmentStatus(null)).isNotNull();
+
+        assertThat(salesTools.getSalesSummary(null, null, null, null))
+                .containsKeys("totals", "topMedicines", "topCustomers", "recentInvoices");
+        assertThat(salesTools.getSalesSummary("2000-01-01", "2100-12-31", "a", "a")).containsKey("totals");
+        assertThat(salesTools.getAccounts(null, null, 5)).isNotEmpty();
+    }
+
+    @Test
+    void copilotStaffAndCustomSqlRespectRoles() {
+        try {
+            signInAs("SALES");
+            assertThat(staffTools.getStaff(null, null, 5)).isInstanceOf(Map.class);
+            assertThat(readOnlySqlTool.runReadOnlySql("SELECT 1 AS one")).containsKey("error");
+
+            signInAs("ADMIN");
+            assertThat(staffTools.getStaff(null, null, 5)).isInstanceOf(List.class);
+            assertThat(readOnlySqlTool.describeDatabaseSchema(null)).containsKey("tables");
+            assertThat(readOnlySqlTool.describeDatabaseSchema("batch")).containsKey("columns");
+
+            Map<String, Object> ok = readOnlySqlTool.runReadOnlySql(
+                    "SELECT product_type, count(*) AS n FROM pharma_manufacturing.product_master GROUP BY product_type");
+            assertThat(ok).containsKey("rows").doesNotContainKey("error");
+
+            assertThat(readOnlySqlTool.runReadOnlySql("SELECT * FROM pharma_manufacturing.app_user")).containsKey("error");
+            assertThat(readOnlySqlTool.runReadOnlySql(
+                    "WITH x AS (SELECT 1) SELECT * FROM x")).containsKey("rows");
+            // the guard's text filter is not the only protection: the transaction itself is READ ONLY
+            assertThat(readOnlySqlTool.runReadOnlySql(
+                    "SELECT * FROM pharma_manufacturing.batch WHERE batch_no = 5001")).containsKey("rows");
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 }

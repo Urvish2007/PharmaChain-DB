@@ -2,12 +2,15 @@ import React, { useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import api from '../api/client';
 import { AuthResponse } from '../types';
-import { GlassCard } from '../components/ui/GlassCard';
 import { GlassInput } from '../components/ui/GlassInput';
 import { GlassButton } from '../components/ui/GlassButton';
 import { User, Lock, AlertCircle } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { Link } from 'react-router-dom';
 import { apiErrorMessage, isNetworkError } from '../utils/apiError';
+
+// Usernames seeded by db/02_security_schema.sql (passwords are in the README).
+const DEMO_USERS = ['admin', 'qc.analyst', 'qa.manager', 'prod.supervisor', 'wh.manager', 'sales.rep', 'auditor'];
 
 const Login: React.FC = () => {
   const [username, setUsername] = useState('');
@@ -39,9 +42,13 @@ const Login: React.FC = () => {
   };
 
   return (
-    <GlassCard heavy className="p-8 sm:p-10 w-full max-w-md mx-auto">
+    <div className="w-full">
       <form className="space-y-6" onSubmit={handleSubmit}>
-        
+        <div>
+          <h2 className="m-0 text-[28px] font-bold tracking-[-0.03em] text-white">Sign in</h2>
+          <p className="mt-2 text-[15px] text-white/65">Use your plant account.</p>
+        </div>
+
         {error && (
           <motion.div
             initial={{ opacity: 0, y: -8 }}
@@ -92,7 +99,27 @@ const Login: React.FC = () => {
         </div>
 
       </form>
-    </GlassCard>
+
+      <div className="glass mt-6 rounded-2xl p-4">
+        <p className="mb-2.5 text-xs font-semibold uppercase tracking-[0.12em] text-white/60">Demo roles</p>
+        <div className="flex flex-wrap gap-2 font-mono-ui text-[13px]">
+          {DEMO_USERS.map((u) => (
+            <button
+              key={u}
+              type="button"
+              onClick={() => setUsername(u)}
+              className="rounded-lg bg-white/[0.06] px-2.5 py-1.5 text-white/85 transition-colors hover:bg-indigo-500/25 hover:text-white"
+            >
+              {u}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <p className="mt-6 text-center text-sm">
+        <Link to="/tracking" className="text-indigo-300 hover:text-indigo-200">Patient? Verify a medicine without signing in</Link>
+      </p>
+    </div>
   );
 };
 

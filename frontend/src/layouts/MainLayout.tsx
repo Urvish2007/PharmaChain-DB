@@ -7,7 +7,6 @@ import {
   Search, 
   MessageSquare, 
   LogOut,
-  Shield,
   Layers,
   DollarSign,
   Archive,
@@ -18,6 +17,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../utils/cn';
 import PageTransition from '../components/ui/PageTransition';
+import Logo from '../components/brand/Logo';
 import { AnimatePresence, motion } from 'framer-motion';
 
 const MainLayout: React.FC = () => {
@@ -85,15 +85,9 @@ const MainLayout: React.FC = () => {
     <>
       <div className="flex-1 flex flex-col pt-7 pb-4 overflow-y-auto">
         {/* Logo */}
-        <div className="flex items-center gap-3 px-5 mb-8">
-          <div className="p-2 rounded-xl bg-indigo-500/10 border border-indigo-500/20">
-            <Shield className="h-6 w-6 text-indigo-400" strokeWidth={1.75} />
-          </div>
-          <div>
-            <span className="text-base font-bold text-white tracking-tight">PharmaChain</span>
-            <span className="block text-[10px] font-medium text-white/25 uppercase tracking-[0.15em]">Compliance</span>
-          </div>
-        </div>
+        <Link to="/" className="flex items-center px-5 mb-8" aria-label="PharmaChain home">
+          <Logo />
+        </Link>
 
         {/* Main Nav */}
         <nav className="flex-1 px-3 space-y-0.5">
@@ -153,7 +147,7 @@ const MainLayout: React.FC = () => {
       {/* Sidebar — Desktop */}
       <div className="hidden md:flex md:shrink-0 relative z-20">
         <div className="flex flex-col w-60">
-          <div className="flex flex-col h-full bg-[#060a14]/80 backdrop-blur-2xl border-r border-white/[0.05]">
+          <div className="flex flex-col h-full bg-white/[0.035] backdrop-blur-2xl border-r border-white/[0.08]">
             <SidebarContent />
           </div>
         </div>
@@ -191,15 +185,14 @@ const MainLayout: React.FC = () => {
         {/* Mobile top bar */}
         <div className="md:hidden flex items-center justify-between px-4 py-3 border-b border-white/[0.05] bg-[#060a14]/80 backdrop-blur-xl shrink-0">
           <button
+            type="button"
+            aria-label="Open menu"
             onClick={() => setMobileMenuOpen(true)}
             className="p-2 text-white/50 hover:text-white hover:bg-white/5 rounded-lg transition-colors"
           >
             <Menu className="h-5 w-5" />
           </button>
-          <div className="flex items-center gap-2">
-            <Shield className="h-5 w-5 text-indigo-400" strokeWidth={1.75} />
-            <span className="text-sm font-bold text-white">PharmaChain</span>
-          </div>
+          <Link to="/" aria-label="PharmaChain home"><Logo size="sm" tagline={null} /></Link>
           <div className="w-9" /> {/* Spacer for centering */}
         </div>
 

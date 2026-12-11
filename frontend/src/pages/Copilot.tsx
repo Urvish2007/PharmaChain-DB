@@ -8,6 +8,17 @@ import { GlassInput } from '../components/ui/GlassInput';
 import { motion, AnimatePresence } from 'framer-motion';
 import { apiErrorMessage } from '../utils/apiError';
 
+const EXAMPLES = [
+  'Give me an overview of the plant',
+  'Tell me everything about Omsergy',
+  'Which medicines contain Metformin, and what are its side effects?',
+  'Show the full history of batch 5001',
+  'Which released batches expire in the next 90 days?',
+  'Which raw materials are below reorder level?',
+  'Top 5 customers by sales value',
+  'Which equipment is overdue for calibration?',
+];
+
 interface Message {
   role: 'user' | 'assistant';
   content: string;
@@ -15,7 +26,7 @@ interface Message {
 
 const Copilot: React.FC = () => {
   const [messages, setMessages] = useState<Message[]>([
-    { role: 'assistant', content: 'Hello! I am the PharmaChain Compliance Copilot. I can help you with:\n\n• 📊 Live database queries — inventory, batches, expiry risk, traceability\n• 📋 Compliance rules — FDA regulations, audit procedures\n• 🌐 Medicine information — search the internet for drug side effects, interactions, dosage, and more\n\nAsk me anything!' }
+    { role: 'assistant', content: 'Hello! I am the PharmaChain Compliance Copilot. I can read the whole plant database live:\n\n• 💊 **Medicines** — all products, generic names, formula (mg per tablet), batches, customers\n• 🧪 **Batches & QC** — status, full history, lab reports, recalls, serial numbers, audit trail\n• 📦 **Supply** — raw materials, warehouse lots, reorder levels, suppliers, facilities, transfers, equipment calibration\n• 💰 **Sales** — revenue, top medicines and customers, invoices\n• 📋 **Compliance** — FDA / cGMP rules and our SOPs\n• 🌐 **Drug info** — uses, side effects, interactions, dosage\n\nTry one of the examples below, or ask anything!' }
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -36,11 +47,15 @@ const Copilot: React.FC = () => {
     }
   }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim()) return;
+    void ask(input);
+  };
 
-    const userMessage = input.trim();
+  const ask = async (question: string) => {
+    if (!question.trim() || loading) return;
+
+    const userMessage = question.trim();
     setInput('');
     setMessages(prev => [...prev, { role: 'user', content: userMessage }]);
     setLoading(true);
@@ -148,12 +163,27 @@ const Copilot: React.FC = () => {
 
         {/* Input area */}
         <div className="p-4 sm:p-6 bg-black/20 border-t border-white/[0.06] relative z-10 backdrop-blur-xl">
+          {messages.length <= 1 && (
+            <div className="flex flex-wrap gap-2 mb-3" aria-label="Example questions">
+              {EXAMPLES.map(q => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => void ask(q)}
+                  disabled={loading}
+                  className="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/[0.04] text-white/70 hover:bg-white/[0.08] hover:text-white transition-colors disabled:opacity-40"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          )}
           <form onSubmit={handleSubmit} className="flex gap-3">
             <GlassInput
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask a compliance question or query live data..."
+              placeholder="Ask about any medicine, batch, material, sale, QC report or FDA rule..."
               className="flex-1 bg-white/[0.03] focus:bg-white/[0.06] text-base py-3"
               disabled={loading}
             />
